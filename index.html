@@ -1,137 +1,377 @@
 <!doctype html>
 <!-- OTOMATİK ÜRETİLDİ: node tools/build-web.mjs — düzenlemeyi lib/ ve public/index.html üzerinde yapın. 2026-12-10 -->
-<html lang="tr">
+<html lang="tr" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>HavaRota — Kötü havada daha güvenli rota (sunucusuz)</title>
-<meta name="description" content="Kar, tipi, buzlanma ve sağanakta dik yokuş, firkete ve yüksek geçitlerden kaçınan rota danışmanı (prototip).">
+<title>HavaRota — Kötü havada daha güvenli rota</title>
+<meta name="description" content="Hava durumunu otomatik okuyup buzlu iniş, dik yokuş ve yokuşta kavşaklardan kaçınan rota önerisi (prototip).">
+<meta name="theme-color" content="#0b1017">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="HavaRota">
+<meta name="color-scheme" content="dark light">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script>
+  // Tema: kayıtlı tercih (auto|dark|light); "auto"da sistem açık tema istemiyorsa koyu (gece sürüşü)
+  (function () {
+    var p = 'auto';
+    try { p = localStorage.getItem('havarota.theme') || 'auto'; } catch (e) {}
+    var light = p === 'light' || (p === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
+    document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  })();
+</script>
 <style>
   :root {
-    --bg: #f5f7fa; --panel: #ffffff; --ink: #14202e; --muted: #5b6b7d; --line: #e2e8ef;
-    --brand: #1557c0; --brand-ink: #ffffff; --ok: #1f8a4c; --warn: #c77700; --bad: #c62828;
-    --radius: 12px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 16px rgba(16,24,40,.06);
+    --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --r-lg: 22px; --r-md: 16px; --r-sm: 12px;
+    --maph: 42vh; --maph: 42svh; --maph-home: 26vh; --maph-home: 26svh; --overlap: 22px;
+    --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
   }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body { font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; color: var(--ink); background: var(--bg); }
-  .app { display: grid; grid-template-columns: 420px 1fr; height: 100vh; height: 100dvh; }
-  aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
-  header { padding: 16px 20px 8px; display: flex; align-items: center; gap: 10px; }
-  header .logo { width: 34px; height: 34px; border-radius: 9px; background: var(--brand); display: grid; place-items: center; flex: none; }
-  header h1 { font-size: 19px; margin: 0; letter-spacing: -.01em; }
-  header p { margin: 0; color: var(--muted); font-size: 13px; }
-  form { padding: 8px 20px 16px; display: grid; gap: 10px; border-bottom: 1px solid var(--line); }
-  label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
-  input, select { font: inherit; font-size: 16px; color: var(--ink); padding: 11px 12px; border: 1px solid #cfd8e3; border-radius: 10px; background: #fff; width: 100%; min-height: 50px; }
-  input:focus, select:focus { outline: 2px solid #9cc0f5; border-color: var(--brand); }
-  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .swap { position: relative; }
-  .swap button { position: absolute; right: 8px; top: -16px; z-index: 1; border: 1px solid var(--line); background: #fff; border-radius: 50%; width: 30px; height: 30px; cursor: pointer; color: var(--muted); font-size: 15px; }
-  button.primary { font: inherit; font-size: 17px; font-weight: 700; background: var(--brand); color: var(--brand-ink); border: 0; border-radius: 12px; padding: 14px; cursor: pointer; min-height: 56px; }
-  .inrow { display: flex; gap: 8px; }
-  .inrow input { flex: 1; }
-  button.loc { font: inherit; font-size: 14px; font-weight: 650; white-space: nowrap; border: 1px solid #cfe0fa; background: #eef4fd; color: var(--brand); border-radius: 10px; padding: 0 12px; min-height: 50px; cursor: pointer; }
-  .mode { display: inline-block; font-size: 12px; font-weight: 700; background: #fff4e0; color: #7a4a00; border-radius: 99px; padding: 2px 9px; margin-left: 4px; }
-  .hj-icon { width: 0 !important; height: 0 !important; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 14px solid #e65100; filter: drop-shadow(0 1px 1px rgba(0,0,0,.45)); }
-  button.primary:disabled { opacity: .6; cursor: progress; }
-  .hint { color: var(--muted); font-size: 12.5px; margin: 0; }
-  #status { padding: 0 20px; }
-  .msg { margin: 12px 0 0; padding: 10px 12px; border-radius: 9px; font-size: 14px; }
-  .msg.err { background: #fdecec; color: #8a1c1c; }
-  .msg.info { background: #eef4fd; color: #1d3f73; }
-  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #9cc0f5; border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  [data-theme="dark"] {
+    --bg: #0b1017; --surface: #111922; --surface-2: #18222e; --surface-3: #213040; --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.14);
+    --ink: #eef3f8; --ink-2: #c4cfdb; --muted: #8d9cae;
+    --brand: #4b8dff; --brand-2: #79b0ff; --brand-ink: #ffffff; --brand-soft: rgba(75,141,255,.16);
+    --ok: #3ccf84; --ok-soft: rgba(60,207,132,.14); --warn: #f7b538; --warn-soft: rgba(247,181,56,.15); --bad: #ff6159; --bad-soft: rgba(255,97,89,.16);
+    --sheet-shadow: 0 -10px 30px rgba(0,0,0,.5); --card-shadow: 0 1px 0 rgba(255,255,255,.04) inset;
+    --casing: #0b1017; --alt-route: #8796a8; --glass: rgba(17,25,34,.78);
+  }
+  [data-theme="light"] {
+    --bg: #eef2f6; --surface: #ffffff; --surface-2: #f2f5f8; --surface-3: #e5ebf2; --line: rgba(15,23,32,.08); --line-2: rgba(15,23,32,.16);
+    --ink: #0f1720; --ink-2: #2b3846; --muted: #5b6979;
+    --brand: #1f62e0; --brand-2: #1f62e0; --brand-ink: #ffffff; --brand-soft: rgba(31,98,224,.10);
+    --ok: #158a4b; --ok-soft: rgba(21,138,75,.10); --warn: #a86400; --warn-soft: rgba(230,150,20,.14); --bad: #cf2f27; --bad-soft: rgba(207,47,39,.10);
+    --sheet-shadow: 0 -8px 28px rgba(16,24,40,.16); --card-shadow: 0 1px 2px rgba(16,24,40,.06);
+    --casing: #ffffff; --alt-route: #7a8899; --glass: rgba(255,255,255,.86);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { background: var(--bg); }
+  body { margin: 0; font: 400 17px/1.45 var(--font); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  a { color: var(--brand-2); }
+  svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  [hidden] { display: none !important; }
+  body.v-home { --maph: var(--maph-home); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* --- Harita (üst yarı) --- */
+  #map { position: fixed; inset: 0 0 auto 0; height: var(--maph); background: var(--surface-2); z-index: 0; }
+  .leaflet-container { font-family: var(--font); background: var(--surface-2); }
+  [data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9) saturate(.6); }
+  .leaflet-bottom { bottom: calc(var(--overlap) + 4px); }
+  .leaflet-control-attribution { font-size: 11px; background: var(--glass) !important; color: var(--muted); border-radius: 8px 0 0 8px; padding: 1px 6px; }
+  .leaflet-control-attribution a { color: var(--ink-2); }
+  .leaflet-control-zoom { display: none; }
+  .leaflet-tooltip { font-family: var(--font); font-size: 14px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-2); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  .leaflet-tooltip-top:before { border-top-color: var(--surface); }
+  .topbar { position: absolute; z-index: 20; top: calc(var(--safe-t) + 10px); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+  .topbar > * { pointer-events: auto; }
+  .brand { display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 14px 0 6px; border-radius: 99px; background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 2px 10px rgba(0,0,0,.25); font-weight: 750; font-size: 17px; letter-spacing: -.01em; }
+  .brand img { width: 32px; height: 32px; border-radius: 9px; }
+  .iconbtn { width: 48px; height: 48px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); color: var(--ink); box-shadow: 0 2px 10px rgba(0,0,0,.25); cursor: pointer; }
+
+  /* --- Alttan açılan kart (bottom sheet) --- */
+  .sheet { position: relative; z-index: 10; margin-top: calc(var(--maph) - var(--overlap)); min-height: calc(100vh - var(--maph) + var(--overlap)); min-height: calc(100svh - var(--maph) + var(--overlap));
+    background: var(--bg); border-radius: var(--r-lg) var(--r-lg) 0 0; box-shadow: var(--sheet-shadow); padding: 8px 16px calc(var(--safe-b) + 20px); display: flex; flex-direction: column; gap: 14px; }
+  .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line-2); margin: 2px auto 0; flex: none; }
+  section { display: flex; flex-direction: column; gap: 14px; }
+
+  /* Yol durumu kartı */
+  .cond { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px; box-shadow: var(--card-shadow); position: relative; overflow: hidden; }
+  .cond::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--lv); }
+  .lvl-dikkat { --lv: var(--warn); --lv-soft: var(--warn-soft); }
+  .lvl-tehlikeli { --lv: var(--bad); --lv-soft: var(--bad-soft); }
+  .lvl-normal { --lv: var(--ok); --lv-soft: var(--ok-soft); }
+  .cond .kicker { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; font-weight: 600; letter-spacing: .02em; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 99px; background: var(--lv-soft); color: var(--lv); font-size: 14px; font-weight: 700; white-space: nowrap; }
+  .badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--lv); }
+  .cond .main { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 10px; }
+  .cond .txt { min-width: 150px; flex: 1; }
+  .cond .wx { width: 48px; height: 48px; border-radius: 16px; background: var(--surface-2); display: grid; place-items: center; color: var(--ink-2); flex: none; }
+  .cond .wx svg.i { width: 30px; height: 30px; stroke-width: 1.8; }
+  .cond .temp { font-size: 40px; font-weight: 750; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+  .cond h2 { margin: 0; font-size: 19px; line-height: 1.25; font-weight: 700; letter-spacing: -.01em; }
+  .cond .advice { margin: 2px 0 0; color: var(--lv); font-weight: 650; font-size: 16px; }
+  .cond .factline { margin: 10px 0 0; font-size: 15px; color: var(--ink-2); }
+  .cond .facts { margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; list-style: none; }
+  .cond .facts li { font-size: 15px; color: var(--ink-2); background: var(--surface-2); border-radius: 10px; padding: 6px 10px; }
+  .hours { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+  .hours div { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .hours b { color: var(--ink); font-weight: 650; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .hours svg.i { width: 20px; height: 20px; color: var(--ink-2); }
+  .hours i { width: 18px; height: 4px; border-radius: 2px; background: var(--ok); }
+  .hours i.dikkat { background: var(--warn); } .hours i.tehlikeli { background: var(--bad); }
+  .cond .src { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+  .demo-flag { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--brand-soft); color: var(--brand-2); border-radius: var(--r-sm); padding: 4px 4px 4px 12px; font-size: 15px; font-weight: 600; }
+  .demo-flag button { min-height: 40px; }
+
+  /* Arama */
+  .search-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px; display: flex; flex-direction: column; gap: 12px; box-shadow: var(--card-shadow); }
+  .fromrow { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--muted); min-height: 32px; }
+  .fromrow .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft); flex: none; }
+  .fromrow b { color: var(--ink-2); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .link { background: none; border: 0; color: var(--brand-2); font-weight: 600; font-size: 15px; padding: 8px 4px; min-height: 40px; cursor: pointer; margin-left: auto; white-space: nowrap; }
+  .field { display: flex; align-items: center; gap: 10px; background: var(--surface-2); border: 1.5px solid transparent; border-radius: var(--r-md); padding: 0 6px 0 14px; min-height: 58px; transition: border-color .15s; }
+  .field:focus-within { border-color: var(--brand); }
+  .field svg.i { color: var(--muted); }
+  .field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 19px; font-weight: 550; padding: 14px 0; }
+  .field input::placeholder { color: var(--muted); font-weight: 500; }
+  .field.small { min-height: 50px; }
+  .field.small input { font-size: 17px; padding: 11px 0; }
+  .clear { width: 44px; height: 44px; border: 0; background: none; color: var(--muted); border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--surface-2); font-weight: 600; font-size: 16px; cursor: pointer; color: var(--ink); }
+  .chip.add { border-style: dashed; color: var(--muted); background: transparent; }
+  .chip svg.i { width: 19px; height: 19px; }
+  .chip.dep { position: relative; margin-left: auto; padding-right: 12px; }
+  .chip.dep select { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font-size: 16px; }
+  .primary { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 58px; border: 0; border-radius: var(--r-md); background: var(--brand); color: var(--brand-ink); font-size: 18px; font-weight: 700; letter-spacing: -.005em; cursor: pointer; box-shadow: 0 6px 18px rgba(31,98,224,.35); text-decoration: none; }
+  .primary:active { transform: translateY(1px); }
+  .primary:disabled { opacity: .6; }
+  .recent { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+  .recent h3, .block h3 { margin: 0; padding: 14px 16px 6px; font-size: 14px; font-weight: 650; color: var(--muted); letter-spacing: .02em; }
+  .recent button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; padding: 0 16px; border: 0; background: none; text-align: left; font-size: 17px; cursor: pointer; border-top: 1px solid var(--line); }
+  .recent button:first-of-type { border-top: 0; }
+  .recent button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recent svg.i { color: var(--muted); }
+
+  /* Yükleniyor */
+  .loading { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 18px 16px; }
+  .loading h2 { margin: 0 0 12px; font-size: 20px; }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .steps li { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 17px; }
+  .steps li .st { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line-2); flex: none; display: grid; place-items: center; }
+  .steps li.on { color: var(--ink); font-weight: 600; }
+  .steps li.on .st { border-color: var(--brand-soft); border-top-color: var(--brand); animation: spin .8s linear infinite; }
+  .steps li.done { color: var(--ink-2); }
+  .steps li.done .st { border-color: var(--ok); background: var(--ok); color: #fff; }
+  .steps li.done .st svg.i { width: 15px; height: 15px; stroke-width: 3; }
+  .sub { margin: 12px 0 0; font-size: 14px; color: var(--muted); }
   @keyframes spin { to { transform: rotate(360deg); } }
-  #results { padding: 12px 20px 24px; display: grid; gap: 12px; }
-  .summary { font-size: 13.5px; color: var(--muted); }
-  .summary b { color: var(--ink); }
-  .card { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; background: #fff; box-shadow: var(--shadow); cursor: pointer; transition: border-color .15s; }
-  .card.sel { border-color: var(--brand); box-shadow: 0 0 0 2px #cfe0fa, var(--shadow); }
-  .card .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
-  .badge { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 99px; text-transform: uppercase; letter-spacing: .03em; }
-  .b-rec { background: var(--brand); color: #fff; }
-  .b-fast { background: #eef1f5; color: #34495e; }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
-  .stat { background: var(--bg); border-radius: 9px; padding: 8px 10px; }
-  .stat .k { font-size: 11.5px; color: var(--muted); }
-  .stat .v { font-size: 18px; font-weight: 700; }
-  .lvl { font-size: 12px; font-weight: 700; }
-  .roads { font-size: 13px; color: var(--muted); }
-  .card ul { margin: 8px 0 0; padding-left: 18px; font-size: 13.5px; }
-  .card li { margin: 2px 0; }
-  .card li.w { list-style: none; margin-left: -18px; color: #7a3d00; }
-  .profile { margin-top: 10px; }
-  .profile svg { width: 100%; height: 86px; display: block; }
-  .profile .cap { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
-  .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-  .actions a { font-size: 15px; font-weight: 650; color: var(--brand); text-decoration: none; border: 1px solid #cfe0fa; border-radius: 10px; padding: 11px 14px; min-height: 46px; display: inline-flex; align-items: center; }
-  .actions a:hover { background: #eef4fd; }
-  .dep { border: 1px solid #d7e6d9; background: #f3faf4; border-radius: var(--radius); padding: 12px 14px; }
-  .dep h3, .legend h3 { margin: 0 0 6px; font-size: 14px; }
-  .dep .sug { font-weight: 650; color: #1b5e33; margin: 0 0 8px; }
-  .dep table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .dep td { padding: 3px 0; }
-  .dep .bar { height: 8px; border-radius: 4px; background: #dfe7ef; overflow: hidden; }
-  .dep .bar i { display: block; height: 100%; }
-  .dep tr.best td { font-weight: 700; }
-  .legend { font-size: 12.5px; color: var(--muted); }
-  .legend .sc { display: flex; gap: 0; border-radius: 4px; overflow: hidden; margin: 4px 0; }
-  .legend .sc span { flex: 1; height: 8px; }
-  .legend .lb { display: flex; justify-content: space-between; }
-  footer { margin-top: auto; padding: 12px 20px 16px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
-  #map { height: 100%; width: 100%; background: #dde5ec; }
-  .mapwrap { position: relative; }
-  .hp-icon { background: #fff; border: 2px solid #c62828; border-radius: 50%; width: 18px !important; height: 18px !important; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #c62828; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
-  .pin { width: 26px !important; height: 26px !important; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
-  .pin.a { background: #1f8a4c; } .pin.b { background: #14202e; }
-  @media (max-width: 860px) {
-    .app { grid-template-columns: 1fr; grid-template-rows: 38vh auto; height: auto; min-height: 100dvh; }
-    .mapwrap { order: -1; position: sticky; top: 0; height: 38vh; z-index: 5; box-shadow: 0 2px 8px rgba(16,24,40,.15); }
-    aside { border-right: 0; overflow: visible; position: relative; z-index: 1; }
-    header { padding-top: 18px; }
-    .row2 { grid-template-columns: 1fr; }
-    #results { scroll-margin-top: calc(38vh + 8px); }
-    button.loc { padding: 0 10px; }
-    .stats .v { font-size: 16px; }
+  .sk { border-radius: var(--r-lg); background: linear-gradient(90deg, var(--surface) 0%, var(--surface-2) 50%, var(--surface) 100%); background-size: 200% 100%; animation: sh 1.3s ease-in-out infinite; border: 1px solid var(--line); }
+  @keyframes sh { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+  @media (prefers-reduced-motion: reduce) { .sk, .steps li.on .st { animation: none; } }
+
+  /* Hata */
+  .err { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--bad); border-radius: var(--r-md); padding: 14px 16px; }
+  .err h3 { margin: 0 0 4px; font-size: 18px; }
+  .err p { margin: 0 0 12px; color: var(--ink-2); font-size: 16px; }
+  .ghost { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 16px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface-2); color: var(--ink); font-weight: 650; font-size: 16px; cursor: pointer; text-decoration: none; }
+
+  /* Sonuç */
+  .res-head { display: flex; align-items: center; gap: 8px; min-height: 48px; }
+  .res-head .back { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--surface); color: var(--ink); display: grid; place-items: center; cursor: pointer; flex: none; border: 1px solid var(--line); }
+  .res-head .trip { min-width: 0; flex: 1; }
+  .res-head .trip b { display: block; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .res-head .trip span { font-size: 14px; color: var(--muted); }
+  .verdict { padding: 2px 2px 0; }
+  .verdict h2 { margin: 8px 0 0; font-size: 24px; line-height: 1.25; font-weight: 750; letter-spacing: -.02em; }
+  .verdict p { margin: 6px 0 0; font-size: 18px; line-height: 1.4; color: var(--ink-2); }
+  .tip { display: flex; gap: 12px; align-items: flex-start; background: var(--brand-soft); border-radius: var(--r-md); padding: 14px 16px; color: var(--ink); font-size: 16px; }
+  .tip svg.i { color: var(--brand-2); margin-top: 1px; }
+  .tip b { display: block; font-size: 17px; }
+  .rec { background: var(--surface); border: 1.5px solid var(--brand); border-radius: var(--r-lg); padding: 16px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--card-shadow); }
+  .rec .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .rec .tag { font-size: 14px; font-weight: 700; color: var(--brand-2); letter-spacing: .04em; text-transform: uppercase; }
+  .rec .big { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .rec .big .dur { font-size: 38px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+  .rec .big .dur small { font-size: 20px; font-weight: 700; margin-left: 2px; }
+  .rec .big .km { font-size: 18px; color: var(--ink-2); font-weight: 600; }
+  .rec .via { margin: -6px 0 0; color: var(--muted); font-size: 16px; }
+  .warns { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .warns li { display: flex; gap: 10px; align-items: flex-start; font-size: 16px; line-height: 1.4; color: var(--ink-2); }
+  .warns li svg.i { width: 20px; height: 20px; margin-top: 1px; color: var(--warn); }
+  .warns li.okk svg.i { color: var(--ok); }
+  details.more { scroll-margin-top: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  details.more > summary { list-style: none; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 0 16px; cursor: pointer; font-weight: 700; font-size: 18px; }
+  details.more > summary::-webkit-details-marker { display: none; }
+  details.more > summary small { display: block; font-weight: 500; font-size: 14px; color: var(--muted); }
+  details.more > summary .chev { margin-left: auto; transition: transform .2s; color: var(--muted); }
+  details.more[open] > summary .chev { transform: rotate(180deg); }
+  .more-body { padding: 0 16px 16px; display: flex; flex-direction: column; gap: 18px; }
+  .block h3 { padding: 0 0 8px; }
+  .rlist { display: grid; gap: 8px; }
+  .ritem { display: grid; grid-template-columns: 14px 1fr auto; gap: 4px 12px; align-items: center; width: 100%; text-align: left; min-height: 64px; padding: 10px 12px; border-radius: var(--r-md); border: 1.5px solid var(--line); background: var(--surface-2); cursor: pointer; }
+  .ritem.sel { border-color: var(--brand); }
+  .ritem .sw { width: 14px; height: 14px; border-radius: 4px; grid-row: span 2; }
+  .ritem b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ritem .meta { grid-column: 2; font-size: 14px; color: var(--muted); }
+  .ritem .badge { grid-row: span 2; grid-column: 3; height: 26px; font-size: 13px; }
+  .profile svg { width: 100%; height: 96px; display: block; }
+  .profile .cap { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .reasons { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 15px; color: var(--ink-2); }
+  .reasons li.w { color: var(--warn); }
+  .dept { width: 100%; border-collapse: collapse; font-size: 15px; }
+  .dept td { padding: 6px 0; }
+  .dept .bar { height: 10px; border-radius: 5px; background: var(--surface-3); overflow: hidden; }
+  .dept .bar i { display: block; height: 100%; border-radius: 5px; }
+  .dept tr.best td { font-weight: 700; color: var(--ink); }
+  .dept td.t { width: 104px; } .dept td.v { width: 54px; text-align: right; font-variant-numeric: tabular-nums; }
+  .legend .sc { display: flex; border-radius: 5px; overflow: hidden; margin: 6px 0 4px; }
+  .legend .sc span { flex: 1; height: 10px; }
+  .legend .lb { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+  .legend p { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+  .note { margin-top: auto; text-align: center; font-size: 14px; color: var(--muted); padding-top: 4px; }
+
+  /* Harita işaretleri */
+  .me-dot { width: 20px !important; height: 20px !important; border-radius: 50%; background: var(--brand); border: 3px solid #fff; box-shadow: 0 0 0 7px rgba(75,141,255,.25), 0 1px 4px rgba(0,0,0,.4); }
+  .dest-pin { width: 30px !important; height: 30px !important; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--ink); border: 3px solid var(--casing); box-shadow: 0 2px 6px rgba(0,0,0,.45); }
+  .dest-pin::after { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--casing); }
+  .hp-icon { background: var(--surface); border: 2px solid var(--bad); border-radius: 50%; width: 22px !important; height: 22px !important; display: grid !important; place-items: center; color: var(--bad); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+  .hp-icon svg { width: 13px; height: 13px; }
+  .hj-icon { width: 0 !important; height: 0 !important; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 11px solid #ffb020; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+
+  /* Ayarlar */
+  dialog { border: 0; padding: 0; width: min(560px, 100vw); max-width: 100vw; max-height: 92vh; margin: auto auto 0; border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--bg); color: var(--ink); box-shadow: var(--sheet-shadow); }
+  dialog::backdrop { background: rgba(0,0,0,.5); }
+  .dlg { padding: 8px 16px calc(var(--safe-b) + 20px); display: flex; flex-direction: column; gap: 16px; }
+  .dlg-head { display: flex; align-items: center; justify-content: space-between; }
+  .dlg-head h2 { margin: 0; font-size: 22px; }
+  .group { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .group > label, .group > .lbl { font-size: 14px; font-weight: 650; color: var(--muted); letter-spacing: .02em; }
+  .group p { margin: 0; font-size: 14px; color: var(--muted); }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--surface-2); border-radius: var(--r-sm); padding: 4px; gap: 4px; }
+  .seg button { min-height: 44px; border: 0; border-radius: 9px; background: transparent; font-weight: 600; font-size: 16px; cursor: pointer; color: var(--ink-2); }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+  .selectbox { width: 100%; min-height: 50px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface-2); padding: 0 12px; font-size: 17px; }
+  input.dt { width: 100%; min-height: 50px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface-2); padding: 0 12px; font-size: 17px; }
+
+  @media (min-width: 900px) {
+    #map { left: 440px; height: 100vh; }
+    .sheet { width: 440px; margin-top: 0; min-height: 100vh; border-radius: 0; box-shadow: none; border-right: 1px solid var(--line); padding-top: 76px; }
+    .grab { display: none; }
+    .topbar { left: 12px; right: auto; width: 416px; }
+    .leaflet-bottom { bottom: 0; }
+    .leaflet-control-zoom { display: block; }
+    dialog { margin: auto; border-radius: var(--r-lg); }
+  }
+  @media (max-width: 370px) {
+    body { font-size: 16px; }
+    .sheet { padding-left: 12px; padding-right: 12px; }
+    .cond .temp { font-size: 38px; }
+    .verdict h2 { font-size: 22px; }
+    .chip { padding: 0 13px; }
   }
 </style>
 </head>
-<body>
-<div class="app">
-  <aside>
-    <header>
-      <div class="logo" aria-hidden="true">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19c4-1 5-6 9-6s5 5 9 6"/><path d="M12 3v4M8.5 5.5l1.5 1.5M15.5 5.5 14 7"/></svg>
-      </div>
-      <div>
-        <h1>HavaRota</h1>
-        <p>Kötü havada dik yokuş, firkete ve yüksek geçitlerden kaçınan rota</p>
-      </div>
-    </header>
-    <form id="f" autocomplete="off">
-      <label>Nereden <span class="inrow"><input id="from" name="from" required placeholder="ör. Kızılay, Ankara" value="Kızılay"><button type="button" class="loc" id="locBtn" title="Konumumu kullan">📍 Bulunduğum yer</button></span></label>
-      <div class="swap"><button type="button" id="swapBtn" title="Yer değiştir" aria-label="Başlangıç ve varışı değiştir">⇅</button></div>
-      <label>Nereye <input id="to" name="to" required placeholder="ör. Dikmen" value="Dikmen"></label>
-      <div class="row2">
-        <label>Kalkış <input id="dep" name="dep" type="datetime-local"></label>
-        <label>Hava <select id="scenario" name="scenario"><option value="live">Canlı tahmin</option></select></label>
-      </div>
-      <button class="primary" id="go" type="submit">Güvenli rotayı bul</button>
-      <p class="hint">Canlı tahmin: varış saatinizde rota boyunca Open-Meteo tahmini (son 48 saat yağışı, kırağı ve kar örtüsüyle buz riski). Senaryolar: hava her yerde aynı varsayılır, rotaların arazisini karşılaştırmak içindir. 40 km'den kısa rotalarda şehir içi modu (kısa dik rampalar, yokuşta kavşaklar) otomatik açılır.</p>
-    </form>
-    <div id="status" aria-live="polite"></div>
-    <div id="results"></div>
-    <footer>
-      Prototip — karar desteği içindir, sürüş güvenliğinin garantisi değildir. Yola çıkmadan önce
-      <a href="https://www.kgm.gov.tr" target="_blank" rel="noopener">KGM yol durumu</a> ve
-      <a href="https://www.mgm.gov.tr" target="_blank" rel="noopener">MGM uyarılarını</a> kontrol edin.
-      Veri: © OpenStreetMap katkıcıları, OSRM, Open-Meteo, AWS Terrain Tiles. Şehir içi eğimler 30 m'lik yüzey modelinden (binalar dahil) hesaplanır; kaba bir tahmindir.
-    </footer>
-  </aside>
-  <div class="mapwrap"><div id="map" role="region" aria-label="Harita"></div></div>
+<body class="v-home">
+<div id="map" role="region" aria-label="Harita"></div>
+<div class="topbar">
+  <div class="brand"><img src="icon-180.png" alt="" width="32" height="32">HavaRota</div>
+  <button class="iconbtn" id="setBtn" type="button" aria-label="Ayarlar"><svg class="i"><use href="#i-gear"/></svg></button>
 </div>
+
+<main class="sheet" id="sheet">
+  <div class="grab" aria-hidden="true"></div>
+
+  <!-- Ana ekran -->
+  <section id="home">
+    <div id="demoFlag" class="demo-flag" hidden><span id="demoTxt">Deneme modu</span><button class="link" type="button" id="demoOff">Kapat</button></div>
+    <div id="cond" class="cond sk" style="min-height:170px" aria-live="polite"></div>
+    <form id="f" class="search-card" autocomplete="off">
+      <div class="fromrow"><span class="dot"></span><span>Nereden:</span> <b id="fromLabel">Bulunduğum yer</b><button type="button" class="link" id="fromEdit">Değiştir</button></div>
+      <div class="field small" id="fromField" hidden>
+        <svg class="i"><use href="#i-pin"/></svg>
+        <input id="from" placeholder="Başlangıç (ör. Kızılay)" enterkeyhint="next" aria-label="Nereden">
+        <button type="button" class="clear" id="fromReset" aria-label="Bulunduğum yeri kullan"><svg class="i"><use href="#i-locate"/></svg></button>
+      </div>
+      <label class="field">
+        <svg class="i"><use href="#i-search"/></svg>
+        <input id="to" placeholder="Nereye?" enterkeyhint="go" aria-label="Nereye" autocapitalize="words" spellcheck="false">
+        <button type="button" class="clear" id="toClear" aria-label="Temizle" hidden><svg class="i"><use href="#i-x"/></svg></button>
+      </label>
+      <div class="chips">
+        <button type="button" class="chip" id="chipHome"><svg class="i"><use href="#i-home"/></svg><span>Ev</span></button>
+        <button type="button" class="chip" id="chipWork"><svg class="i"><use href="#i-work"/></svg><span>İş</span></button>
+        <label class="chip dep"><svg class="i"><use href="#i-clock"/></svg><span id="depLabel">Şimdi</span><svg class="i" style="width:16px;height:16px"><use href="#i-chev"/></svg>
+          <select id="depSel" aria-label="Kalkış zamanı">
+            <option value="0">Şimdi</option><option value="30">30 dk sonra</option><option value="60">1 saat sonra</option><option value="120">2 saat sonra</option><option value="custom">Saat seç…</option>
+          </select>
+        </label>
+      </div>
+      <input id="dep" class="dt" type="datetime-local" aria-label="Kalkış zamanı" hidden>
+      <button class="primary" id="go" type="submit"><svg class="i"><use href="#i-route"/></svg>Güvenli rotayı bul</button>
+    </form>
+    <div id="recent" class="recent" hidden></div>
+  </section>
+
+  <!-- Yükleniyor -->
+  <section id="loading" hidden>
+    <div class="loading">
+      <h2 id="loadTitle">Rota hazırlanıyor</h2>
+      <ol class="steps" id="steps"></ol>
+      <p class="sub" id="loadSub">Genellikle 10–20 saniye sürer.</p>
+    </div>
+    <div class="sk" style="height:220px"></div>
+    <div class="sk" style="height:64px"></div>
+  </section>
+
+  <!-- Sonuç -->
+  <section id="result" hidden></section>
+
+  <p class="note">Sürüş sırasında kullanmayın. Tahmine dayalıdır.</p>
+</main>
+
+<dialog id="settings" aria-labelledby="setTitle">
+  <form method="dialog" class="dlg">
+    <div class="grab" aria-hidden="true"></div>
+    <div class="dlg-head"><h2 id="setTitle">Ayarlar</h2><button class="iconbtn" value="close" aria-label="Kapat" style="box-shadow:none"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="group">
+      <span class="lbl">Kayıtlı yerler</span>
+      <div class="field small"><svg class="i"><use href="#i-home"/></svg><input id="homeAddr" placeholder="Ev adresi (ör. Dikmen, Ankara)" aria-label="Ev adresi"></div>
+      <div class="field small"><svg class="i"><use href="#i-work"/></svg><input id="workAddr" placeholder="İş adresi (ör. Kızılay, Ankara)" aria-label="İş adresi"></div>
+      <p>Yalnızca bu cihazda saklanır.</p>
+    </div>
+    <div class="group">
+      <span class="lbl">Tema</span>
+      <div class="seg" id="themeSeg"><button type="button" data-v="auto">Otomatik</button><button type="button" data-v="dark">Koyu</button><button type="button" data-v="light">Açık</button></div>
+    </div>
+    <div class="group">
+      <label for="scenario">Deneme modu</label>
+      <select id="scenario" class="selectbox"><option value="live">Kapalı — canlı hava tahmini</option></select>
+      <p>Geliştirme ve tanıtım içindir: gerçek tahmin yerine seçilen hava her yerde aynı kabul edilir.</p>
+    </div>
+    <div class="group">
+      <span class="lbl">Hakkında</span>
+      <p>Prototip; karar desteği içindir, güvenliği garanti etmez. Yola çıkmadan önce <a href="https://www.kgm.gov.tr" target="_blank" rel="noopener">KGM yol durumu</a> ve <a href="https://www.mgm.gov.tr" target="_blank" rel="noopener">MGM uyarılarına</a> bakın. Veri: © OpenStreetMap katkıcıları, OSRM, Open-Meteo, AWS Terrain Tiles. Şehir içi eğimler 30 m'lik yüzey modelinden hesaplanır; kaba bir tahmindir.</p>
+    </div>
+    <button class="primary" value="save" id="setSave">Kaydet</button>
+  </form>
+</dialog>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
+  <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></symbol>
+  <symbol id="i-work" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18 9 12l6-6"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.5"/></symbol>
+  <symbol id="i-nav" viewBox="0 0 24 24"><path d="M3 11 21 3l-8 18-2-8-8-2z"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-time" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H7a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 11 4 4 0 0 1 17.5 19z"/></symbol>
+  <symbol id="i-rain" viewBox="0 0 24 24"><path d="M17.5 15H7a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 7 4 4 0 0 1 17.5 15z"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/></symbol>
+  <symbol id="i-snow" viewBox="0 0 24 24"><path d="M17.5 14H7a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 6 4 4 0 0 1 17.5 14z"/><path d="M8 18h.01M12 18h.01M16 18h.01M10 21h.01M14 21h.01"/></symbol>
+  <symbol id="i-fog" viewBox="0 0 24 24"><path d="M4 9h16M3 13h18M5 17h14M8 21h8"/></symbol>
+  <symbol id="i-storm" viewBox="0 0 24 24"><path d="M17.5 14H7a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 6 4 4 0 0 1 17.5 14z"/><path d="m12 14-2 4h4l-2 4"/></symbol>
+  <symbol id="i-hairpin" viewBox="0 0 24 24"><path d="M8 21V9a4 4 0 0 1 8 0v12"/><path d="m13 18 3 3 3-3"/></symbol>
+</svg>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
@@ -1041,6 +1281,12 @@ async function analyzeRoute(route, { departure = Date.now(), scenario = 'live', 
     coords,
     roadM: Object.fromEntries(Object.keys(ROAD_MULT).map((k) => [k, Math.round((route.classes || []).filter((c) => c[2] === k).reduce((x, c) => x + c[1] - c[0], 0))])),
     roads: route.roads,
+    // isimli yollar, uzunluğa göre (arayüzdeki karar cümlesi için: "Dikmen Caddesi üzerinden")
+    roadNames: (() => {
+      const len = new Map();
+      for (const [a0, a1, , name] of route.classes || []) if (name) len.set(name, (len.get(name) || 0) + a1 - a0);
+      return [...len].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([n, m]) => [n, Math.round(m)]);
+    })(),
     structures,
     missingWx: scenario === 'live' ? missingWx / Math.max(1, wp.length) : 0,
     wxSummary,
@@ -1127,7 +1373,101 @@ function explain(a, fastest) {
   return out;
 }
 
-return { MODES, CITY_MAX_KM, STEEP_PCT, ROAD_MULT, SCENARIOS, hazards, analyzeRoute, explain };
+// ---------------------------------------------------------------------------
+// Yol durumu kartı (ana ekran): tek nokta için anlık + önümüzdeki saatler + son 48 saat.
+// Aynı tahmin önbelleğini (forecasts, 0,1° ızgara) kullanır; rota hesabı ek istek yapmaz.
+
+/** Tehlike şiddetlerinden 3 seviyeli yol durumu: normal | dikkat | tehlikeli */
+function hazardLevel(hz = {}) {
+  const v = (k) => hz[k] || 0;
+  if (v('ice') >= 1.5 || v('snow') >= 1 || v('rain') >= 2 || v('hail') >= 2 || v('fog') >= 1.2 || v('wind') >= 1.5) return 'tehlikeli';
+  if (Object.values(hz).some((s) => s >= 0.4)) return 'dikkat';
+  return 'normal';
+}
+const LEVEL_RANK = { normal: 0, dikkat: 1, tehlikeli: 2 };
+
+/** Baskın tehlikeden kısa Türkçe başlık */
+function hazardTitle(hz, w) {
+  const v = (k) => hz[k] || 0;
+  if (v('snow') >= 0.05) return (w.wind_gusts_10m ?? 0) >= 50 ? 'Tipi: kar ve kuvvetli rüzgâr' : v('snow') >= 1 ? 'Kar yağıyor, yollar kaygan' : 'Hafif kar yağışı';
+  if (v('ice') >= 2.5) return 'Dondurucu yağmur: yollar buz tutuyor';
+  if (v('ice') >= 2) return 'Gizli buz riski yüksek';
+  if (v('ice') >= 1.5) return 'Islak zemin donuyor: buzlanma riski';
+  if (v('hail') >= 0.6) return 'Gök gürültülü fırtına / dolu';
+  if (v('rain') >= 1) return 'Sağanak: yollar kaygan, görüş düşük';
+  if (v('fog') >= 0.5) return 'Sis: görüş mesafesi düşük';
+  if (v('wind') >= 0.7) return 'Kuvvetli rüzgâr';
+  if (v('ice') >= 1.2) return 'Kırağı: köprü ve gölgede buz';
+  if (v('ice') >= 0.7) return 'Islak zemin, gece donabilir';
+  if (v('ice') >= 0.5) return 'Dondurucu soğuk: gölgede buz olabilir';
+  if (v('rain') > 0) return 'Hafif yağmur, yollar ıslak';
+  return 'Yollar kuru';
+}
+const ADVICE = { normal: 'Normal sürüş', dikkat: 'Dikkatli sür, yokuşlarda yavaş', tehlikeli: 'Dik yokuş ve inişlerden kaçın' };
+
+/**
+ * point: [lon, lat]. scenario: SCENARIOS anahtarı ya da 'live'.
+ * Döner: { temp, level, title, advice, facts[], hours[{t, temp, code, level, snow, precip}], code, isDay, scenario }
+ */
+async function roadConditions(point, { now = Date.now(), scenario = 'live' } = {}) {
+  if (scenario !== 'live' && SCENARIOS[scenario]) {
+    const w = SCENARIOS[scenario];
+    const hz = hazards(w);
+    const level = hazardLevel(hz);
+    const facts = [];
+    if (w.snow_depth) facts.push(`Yerde ${Math.round(w.snow_depth * 100)} cm kar`);
+    if (w.precip48) facts.push(`Son 48 saatte ${String(w.precip48).replace('.', ',')} mm yağış`);
+    return { temp: w.temperature_2m, level, title: hazardTitle(hz, w), advice: ADVICE[level], facts, hours: [], code: w.weather_code, isDay: true, hz, scenario, scenarioLabel: w.label };
+  }
+  const [f] = await forecasts([point]);
+  const h = f?.hourly;
+  const kk = h ? h.time.indexOf(hourKey(now)) : -1;
+  if (kk < 0) throw new Error('Bu konum için hava tahmini alınamadı');
+  const w = wxAt(h, kk);
+  const hz = hazards(w);
+  // Önümüzdeki 3 saatin en kötüsü durumu belirler (eve dönüş yolculuğu)
+  let level = hazardLevel(hz), worstHz = hz, worstW = w;
+  const hours = [];
+  for (let j = kk; j <= kk + 6 && j < h.time.length; j++) {
+    const wj = wxAt(h, j), hj = hazards(wj), lj = hazardLevel(hj);
+    if (j > kk && j <= kk + 3 && LEVEL_RANK[lj] > LEVEL_RANK[level]) { level = lj; worstHz = hj; worstW = wj; }
+    hours.push({ t: Date.parse(h.time[j] + 'Z'), temp: wj.temperature_2m, code: wj.weather_code, level: lj, snow: wj.snowfall ?? 0, precip: wj.precipitation ?? 0 });
+  }
+  const local = (ms) => Number(new Date(ms).toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Europe/Istanbul' })) % 24;
+  const dayIdx = (ms) => Math.floor((ms + 3 * 3600_000) / 86400_000);
+  const facts = [];
+  // Son 36 saatte en son kar yağışı
+  let lastSnow = -1, snowSum = 0, rain24 = 0;
+  for (let j = Math.max(0, kk - 36); j < kk; j++) if ((h.snowfall?.[j] ?? 0) >= 0.1) { lastSnow = j; snowSum += h.snowfall[j]; }
+  for (let j = Math.max(0, kk - 24); j < kk; j++) rain24 += h.rain?.[j] ?? 0;
+  if (lastSnow >= 0) {
+    const t = Date.parse(h.time[lastSnow] + 'Z'), hr = local(t);
+    const night = hr >= 19 || hr < 7;
+    const ago = kk - lastSnow;
+    facts.push(ago <= 2 ? 'Az önce kar yağdı' : dayIdx(t) === dayIdx(now) ? (night ? 'Bu gece kar yağdı' : 'Bugün kar yağdı') : night ? 'Dün gece kar yağdı' : 'Dün kar yağdı');
+  } else if (rain24 >= 1) facts.push(`Son 24 saatte ${rain24.toFixed(0)} mm yağmur`);
+  const depth = Math.round((w.snow_depth ?? 0) * 100);
+  if (depth >= 1) facts.push(`Yerde ${depth} cm kar`);
+  // Önümüzdeki saatlerde değişim
+  const nextSnow = hours.slice(1).find((x) => x.snow >= 0.1);
+  if (nextSnow && !(w.snowfall > 0.05)) facts.push(`${String(local(nextSnow.t)).padStart(2, '0')}:00 civarı kar bekleniyor`);
+  else if (w.temperature_2m > 0) {
+    const freeze = hours.slice(1).find((x) => x.temp <= 0);
+    if (freeze) facts.push(`${String(local(freeze.t)).padStart(2, '0')}:00'dan sonra don`);
+    else {
+      const cold = hours.slice(1).find((x) => x.temp <= 1);
+      if (cold && w.temperature_2m > 1) facts.push(`${String(local(cold.t)).padStart(2, '0')}:00'dan sonra 0 °C'ye yaklaşıyor`);
+    }
+  }
+  if (w.dew_point_2m != null && w.temperature_2m <= 0 && w.temperature_2m - w.dew_point_2m <= 1.5) facts.push('Nem yüksek: kırağı oluşabilir');
+  const hr = local(now);
+  return {
+    temp: w.temperature_2m, level, title: hazardTitle(worstHz, worstW), advice: ADVICE[level], facts: facts.slice(0, 3), hours,
+    code: w.weather_code, isDay: hr >= 7 && hr < 18, hz, scenario: 'live', elevation: f.elevation,
+  };
+}
+
+return { MODES, CITY_MAX_KM, STEEP_PCT, ROAD_MULT, SCENARIOS, hazards, analyzeRoute, explain, hazardLevel, roadConditions };
 })();
 
 // ---- lib/plan.js ----
@@ -1255,6 +1595,7 @@ async function plan({ from, to, dep, scenario = 'live', near = ANKARA, onProgres
   // ızgara önbelleğinde olduğundan ek dış istek gerektirmez.
   let departures = null;
   if (scenario === 'live') {
+    onProgress?.('Kalkış saatleri karşılaştırılıyor…');
     const opts = [];
     for (const h of DEP_OFFSETS_H) {
       const t = departure + h * 3600_000;
@@ -1302,6 +1643,11 @@ async function plan({ from, to, dep, scenario = 'live', near = ANKARA, onProgres
         terrain: r.terrain,
         structures: r.structures,
         roads: r.roads,
+        roadNames: r.roadNames,
+        wxSummary: r.wxSummary,
+        // en belirgin dik kesimler (şehir modunda karar cümlesi için)
+        ramps: [...(r.ramps || [])].sort((x, y) => y.max * y.len - x.max * x.len).slice(0, 3)
+          .map((p) => ({ km: +(p.d0 / 1000).toFixed(2), len: p.len, max: p.max, dir: p.dir, very: p.very, name: p.name })),
         reasons: explain(r, fastest),
         gmaps: gmapsLink(A.c, B.c, r.coords, mode),
         // [lat, lon, km] — istemci parçaları km'ye göre renklendirir
@@ -1321,6 +1667,7 @@ return { ANKARA, parseDeparture, plan };
 __m_providers.setDemSource(__m_dem_web.demElevations);
 window.HavaRotaLocal = {
   plan: (opts) => __m_plan.plan(opts),
+  conditions: (near, opts) => __m_risk.roadConditions(near, opts),
   scenarios: () => ({ live: 'Canlı tahmin', ...Object.fromEntries(Object.entries(__m_risk.SCENARIOS).map(([k, v]) => [k, v.label])) }),
 };
 
@@ -1328,191 +1675,576 @@ window.HavaRotaLocal = {
 <script>
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ROUTE_COLORS = ['#1557c0', '#7b4fb8', '#0f8a8a', '#a0522d', '#5b6b7d'];
-// km başına risk yoğunluğu -> renk (yeşil -> koyu kırmızı)
-const SCALE = [[0.3, '#2e9d5b'], [1.5, '#e5b800'], [3.5, '#f08c00'], [7, '#d9381e'], [Infinity, '#8e0f0f']];
+const ico = (id, st = '') => `<svg class="i"${st ? ` style="${st}"` : ''}><use href="#i-${id}"/></svg>`;
+const KIZILAY = [32.85411, 39.92077]; // [lon, lat] — konum izni yoksa varsayılan
+const TZ = 'Europe/Istanbul';
+// km başına risk yoğunluğu -> renk
+const SCALE = [[0.3, '#2fbf71'], [1.5, '#e6c229'], [3.5, '#ff8a1f'], [7, '#ff4d4f'], [Infinity, '#b3121b']];
 const riskColor = (d) => SCALE.find(([t]) => d < t)[1];
 const fmtRisk = (v) => (v < 100 ? (+v).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : Math.round(v));
-const LVL_COLOR = { 'düşük': 'var(--ok)', 'orta': '#9a7400', 'yüksek': 'var(--warn)', 'çok yüksek': 'var(--bad)' };
 const fmtDur = (m) => (m >= 60 ? `${Math.floor(m / 60)} sa ${m % 60} dk` : `${m} dk`);
-const fmtTime = (ms) => new Date(ms).toLocaleString('tr-TR', { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
+const fmtKm = (k) => `${k < 40 ? (+k).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : Math.round(k)} km`;
+const fmtHM = (ms) => new Date(ms).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: TZ });
+const fmtTemp = (t) => `${Math.round(t) < 0 ? '−' : ''}${Math.abs(Math.round(t))}°`;
+const localHour = (ms) => Number(new Date(ms).toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: TZ })) % 24;
+const dayKey = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: TZ });
+const RISK_TXT = { 'düşük': ['Düşük risk', 'normal'], 'orta': ['Orta risk', 'dikkat'], 'yüksek': ['Yüksek risk', 'tehlikeli'], 'çok yüksek': ['Çok yüksek risk', 'tehlikeli'] };
+const LEVEL_TXT = { normal: 'Normal', dikkat: 'Dikkat', tehlikeli: 'Tehlikeli' };
+const LEVEL_RANK = { normal: 0, dikkat: 1, tehlikeli: 2 };
+const ROUTE_ALT = ['#a78bfa', '#2dd4bf', '#f0abfc', '#fbbf24', '#94a3b8'];
 
-// Varsayılan kalkış: şimdi (Türkiye saati, dakika yuvarlanmış)
-(function initDep() {
-  const p = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date());
-  $('#dep').value = p.replace(' ', 'T');
-})();
-
-const map = L.map('map', { zoomControl: true }).setView([39.0, 35.2], 6);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
-const layers = L.layerGroup().addTo(map);
-let state = null, selected = 0;
-
-// Sunucusuz sürümde (web/index.html) planlama kodu sayfaya gömülüdür: window.HavaRotaLocal
-const LOCAL = window.HavaRotaLocal || null;
-const getScenarios = () => (LOCAL ? Promise.resolve(LOCAL.scenarios()) : fetch('/api/scenarios').then((r) => r.json()));
-let userPos = null; // [lon, lat]
-getScenarios().then((s) => {
-  const sel = $('#scenario');
-  sel.innerHTML = Object.entries(s).map(([k, v]) => `<option value="${esc(k)}">${esc(k === 'live' ? 'Canlı tahmin' : 'Senaryo: ' + v)}</option>`).join('');
-  const q = new URLSearchParams(location.search);
-  try { const last = JSON.parse(localStorage.getItem('havarota.last') || 'null'); if (last && !q.get('from')) { $('#from').value = last.from; $('#to').value = last.to; } } catch {}
-  for (const k of ['from', 'to', 'scenario', 'dep']) if (q.get(k)) $('#' + k).value = q.get(k);
-  if (q.get('from') && q.get('to')) run();
-}).catch(() => {});
-
-$('#locBtn').onclick = () => {
-  if (!navigator.geolocation) { $('#status').innerHTML = '<div class="msg err">Tarayıcınız konum desteği vermiyor.</div>'; return; }
-  $('#locBtn').textContent = '⏳ Konum alınıyor…';
-  navigator.geolocation.getCurrentPosition((p) => {
-    userPos = [p.coords.longitude, p.coords.latitude];
-    $('#from').value = `Bulunduğum yer (${p.coords.latitude.toFixed(5)}, ${p.coords.longitude.toFixed(5)})`;
-    $('#locBtn').textContent = '📍 Bulunduğum yer';
-  }, (e) => {
-    $('#locBtn').textContent = '📍 Bulunduğum yer';
-    $('#status').innerHTML = `<div class="msg err">Konum alınamadı: ${esc(e.code === 1 ? 'izin verilmedi' : e.message)}. Konum için sayfa HTTPS üzerinden açılmalı.</div>`;
-  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+/* ---------- kalıcı ayarlar (localStorage, hata yutulur) ---------- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('havarota.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('havarota.' + k, JSON.stringify(v)); } catch {} },
 };
-$('#swapBtn').onclick = () => { const a = $('#from').value; $('#from').value = $('#to').value; $('#to').value = a; };
+let places = store.get('places', { home: '', work: '' });
+let recent = store.get('recent', []);
+let scenario = store.get('demo', 'live');
+
+/* ---------- tema ---------- */
+function themePref() { try { return localStorage.getItem('havarota.theme') || 'auto'; } catch { return 'auto'; } }
+function applyTheme() {
+  const p = themePref();
+  const light = p === 'light' || (p === 'auto' && matchMedia('(prefers-color-scheme: light)').matches);
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  document.querySelector('meta[name="theme-color"]').content = light ? '#eef2f6' : '#0b1017';
+  setTiles();
+  if (state) drawRoutes(false);
+}
+matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', applyTheme);
+
+/* ---------- harita ---------- */
+const map = L.map('map', { zoomControl: false, attributionControl: false, zoomSnap: 0.25 }).setView([KIZILAY[1], KIZILAY[0]], 13);
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+L.control.attribution({ position: 'bottomright', prefix: '<a href="https://leafletjs.com">Leaflet</a>' }).addTo(map);
+let tiles = null;
+// Anahtarsız OSM karoları; koyu temada yalnızca karo katmanı CSS filtresiyle koyulaştırılır (rota çizgileri etkilenmez)
+function setTiles() {
+  if (tiles) return;
+  tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> katkıcıları',
+  }).addTo(map);
+}
+setTiles();
+const layers = L.layerGroup().addTo(map);
+let meMarker = null;
+const isWide = () => matchMedia('(min-width: 900px)').matches;
+const fitPad = () => (isWide() ? { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40] } : { paddingTopLeft: [28, 78], paddingBottomRight: [28, 44] });
+
+/* ---------- veri kaynağı: sunucusuz (gömülü) ya da server.js API ---------- */
+const LOCAL = window.HavaRotaLocal || null;
+const api = {
+  scenarios: () => (LOCAL ? Promise.resolve(LOCAL.scenarios()) : fetch('/api/scenarios').then((r) => r.json())),
+  conditions: (pos, sc) => (LOCAL ? LOCAL.conditions(pos, { scenario: sc })
+    : fetch(`/api/conditions?near=${pos[1]},${pos[0]}&scenario=${encodeURIComponent(sc)}`).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error || r.statusText); return d; })),
+  plan: async (q, onProgress) => {
+    if (LOCAL) return LOCAL.plan({ ...q, onProgress });
+    const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, k === 'near' ? `${v[1]},${v[0]}` : v]));
+    const res = await fetch('/api/plan?' + p);
+    const data = await res.json();
+    if (!res.ok) { const e = new Error(data.error || res.statusText); e.status = res.status; throw e; }
+    return data;
+  },
+};
+
+/* ---------- konum ---------- */
+let userPos = null; // [lon, lat] — izin verildiyse
+let customFrom = null; // kullanıcı başlangıcı değiştirdiyse metin
+const origin = () => userPos || KIZILAY;
+function fromQuery() {
+  if (customFrom) return customFrom;
+  const [lon, lat] = origin();
+  return `${userPos ? 'Bulunduğum yer' : 'Kızılay'} (${lat.toFixed(5)}, ${lon.toFixed(5)})`;
+}
+function updateFromLabel() {
+  $('#fromLabel').textContent = customFrom || (userPos ? 'Bulunduğum yer' : 'Kızılay (varsayılan konum)');
+}
+function showMe() {
+  const [lon, lat] = origin();
+  if (meMarker) meMarker.setLatLng([lat, lon]);
+  else meMarker = L.marker([lat, lon], { icon: L.divIcon({ className: 'me-dot', iconSize: [20, 20] }), keyboard: false, interactive: false, zIndexOffset: 1000 }).addTo(map);
+}
+function locate() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition((p) => resolve([p.coords.longitude, p.coords.latitude]), () => resolve(null), { enableHighAccuracy: false, timeout: 8000, maximumAge: 5 * 60_000 });
+  });
+}
+
+/* ---------- yol durumu kartı ---------- */
+function wxIcon(code, isDay = true) {
+  if ([95, 96, 99].includes(code)) return 'storm';
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return 'snow';
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return 'rain';
+  if ([45, 48].includes(code)) return 'fog';
+  if (code >= 2) return 'cloud';
+  return isDay ? 'sun' : 'moon';
+}
+let condData = null;
+async function loadConditions() {
+  const el = $('#cond');
+  el.className = 'cond sk'; el.style.minHeight = '170px'; el.innerHTML = '';
+  try {
+    const c = await api.conditions(origin(), scenario);
+    condData = c;
+    renderConditions(c);
+  } catch (e) {
+    el.className = 'cond lvl-dikkat'; el.style.minHeight = '';
+    el.innerHTML = `<div class="kicker"><span>YOL DURUMU</span></div><h2 style="margin-top:10px">Hava durumu şu an alınamadı</h2>
+      <p class="advice" style="color:var(--ink-2);font-weight:500">Rota yine de canlı tahminle hesaplanacak.</p>
+      <button class="ghost" type="button" id="condRetry" style="margin-top:12px">Tekrar dene</button>`;
+    $('#condRetry').onclick = loadConditions;
+  }
+}
+function renderConditions(c) {
+  const el = $('#cond');
+  el.className = `cond lvl-${c.level}`; el.style.minHeight = '';
+  const hours = (c.hours || []).slice(0, 7).map((h, i) => `<div><span>${i ? String(localHour(h.t)).padStart(2, '0') + ':00' : 'Şimdi'}</span><b>${fmtTemp(h.temp)}</b><i class="${h.level}" title="${LEVEL_TXT[h.level]}"></i></div>`).join('');
+  const where = c.scenario !== 'live' ? 'DENEME' : `${userPos ? '' : 'KIZILAY · '}${fmtHM(Date.now())}`;
+  el.innerHTML = `
+    <div class="kicker"><span>YOL DURUMU · ${where}</span><span class="badge">${LEVEL_TXT[c.level]}</span></div>
+    <div class="main">
+      <div class="wx">${ico(wxIcon(c.code, c.isDay))}</div>
+      <div class="temp" aria-label="${Math.round(c.temp)} derece">${fmtTemp(c.temp)}</div>
+      <div class="txt"><h2>${esc(c.title)}</h2><p class="advice">${esc(c.advice)}</p></div>
+    </div>
+    ${c.facts?.length ? `<p class="factline">${c.facts.map(esc).join(' · ')}</p>` : ''}
+    ${hours ? `<div class="hours" aria-label="Önümüzdeki saatler">${hours}</div>` : ''}`;
+}
+
+/* ---------- arama formu ---------- */
+function setPlaceChips() {
+  for (const [k, id, name] of [['home', '#chipHome', 'Ev'], ['work', '#chipWork', 'İş']]) {
+    const b = $(id);
+    b.classList.toggle('add', !places[k]);
+    b.querySelector('span').textContent = places[k] ? name : `+ ${name}`;
+    b.setAttribute('aria-label', places[k] ? `${name}: ${places[k]}` : `${name} adresini kaydet`);
+    b.title = places[k] || `${name} adresini kaydet`;
+  }
+}
+function renderRecent() {
+  const list = recent.filter((r) => r && r.to).slice(0, 4);
+  const el = $('#recent');
+  el.hidden = !list.length;
+  el.innerHTML = `<h3>SON ARAMALAR</h3>` + list.map((r, i) => `<button type="button" data-i="${i}">${ico('history')}<span>${esc(r.to)}</span></button>`).join('');
+  el.querySelectorAll('button').forEach((b) => (b.onclick = () => { $('#to').value = list[+b.dataset.i].to; syncClear(); run(); }));
+}
+function pushRecent(to) {
+  recent = [{ to, at: Date.now() }, ...recent.filter((r) => r.to.toLocaleLowerCase('tr') !== to.toLocaleLowerCase('tr'))].slice(0, 6);
+  store.set('recent', recent);
+}
+const syncClear = () => { $('#toClear').hidden = !$('#to').value; };
+$('#to').addEventListener('input', syncClear);
+$('#toClear').onclick = () => { $('#to').value = ''; syncClear(); $('#to').focus(); };
+$('#fromEdit').onclick = () => { $('#fromField').hidden = false; $('#from').value = customFrom || ''; $('#from').focus(); };
+$('#from').addEventListener('input', () => { customFrom = $('#from').value.trim() || null; updateFromLabel(); });
+$('#fromReset').onclick = () => { customFrom = null; $('#from').value = ''; $('#fromField').hidden = true; updateFromLabel(); };
+for (const [k, id] of [['home', '#chipHome'], ['work', '#chipWork']]) {
+  $(id).onclick = () => {
+    if (!places[k]) { openSettings(k === 'home' ? '#homeAddr' : '#workAddr'); return; }
+    $('#to').value = places[k]; syncClear(); run();
+  };
+}
+function depValue() {
+  const v = $('#depSel').value;
+  if (v === '0') return null;
+  if (v === 'custom') return $('#dep').value || null;
+  const t = Date.now() + Number(v) * 60_000;
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(t)).replace(' ', 'T');
+}
+$('#depSel').addEventListener('change', () => {
+  const v = $('#depSel').value;
+  $('#dep').hidden = v !== 'custom';
+  if (v === 'custom' && !$('#dep').value) $('#dep').value = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(Date.now() + 3600_000)).replace(' ', 'T');
+  updateDepLabel();
+});
+$('#dep').addEventListener('change', updateDepLabel);
+function updateDepLabel() {
+  const v = $('#depSel').value;
+  $('#depLabel').textContent = v === 'custom' ? ($('#dep').value ? $('#dep').value.slice(11, 16) : 'Saat seç') : $('#depSel').selectedOptions[0].textContent;
+}
 $('#f').addEventListener('submit', (e) => { e.preventDefault(); run(); });
 
+/* ---------- ayarlar ---------- */
+function openSettings(focusSel) {
+  $('#homeAddr').value = places.home || '';
+  $('#workAddr').value = places.work || '';
+  $('#scenario').value = scenario;
+  const p = themePref();
+  $('#themeSeg').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === p)));
+  const d = $('#settings');
+  if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  if (focusSel) setTimeout(() => $(focusSel).focus(), 50);
+}
+$('#setBtn').onclick = () => openSettings();
+$('#themeSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  try { localStorage.setItem('havarota.theme', b.dataset.v); } catch {}
+  $('#themeSeg').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  applyTheme();
+});
+$('#settings').addEventListener('close', () => {
+  if ($('#settings').returnValue !== 'save') return;
+  places = { home: $('#homeAddr').value.trim(), work: $('#workAddr').value.trim() };
+  store.set('places', places);
+  setPlaceChips();
+  setScenario($('#scenario').value);
+});
+function setScenario(v) {
+  const changed = v !== scenario;
+  scenario = v || 'live';
+  store.set('demo', scenario);
+  $('#demoFlag').hidden = scenario === 'live';
+  $('#demoTxt').textContent = `Deneme modu: ${scenarioNames[scenario] || scenario}`;
+  if (changed) loadConditions();
+}
+$('#demoOff').onclick = () => setScenario('live');
+let scenarioNames = {};
+
+/* ---------- görünümler ---------- */
+function show(view) {
+  for (const v of ['home', 'loading', 'result']) $('#' + v).hidden = v !== view;
+  const wasHome = document.body.classList.contains('v-home');
+  document.body.classList.toggle('v-home', view === 'home');
+  if (wasHome !== (view === 'home')) map.invalidateSize();
+  if (view !== 'result') { layers.clearLayers(); }
+  if (meMarker) meMarker.setOpacity(view === 'result' ? 0 : 1);
+  window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+}
+
+/* ---------- yükleniyor adımları ---------- */
+const STEPS = [
+  ['Adresler bulunuyor', /Adres/],
+  ['Rotalar alınıyor', /Rota|aday/],
+  ['Eğimler hesaplanıyor, hava kontrol ediliyor', /yükseklik|hava/i],
+  ['Kalkış saatleri karşılaştırılıyor', /Kalkış/],
+];
+let stepIdx = 0, fakeTimer = null;
+function setStep(i) {
+  stepIdx = Math.max(stepIdx, i);
+  $('#steps').innerHTML = STEPS.map(([t], k) => `<li class="${k < stepIdx ? 'done' : k === stepIdx ? 'on' : ''}"><span class="st">${k < stepIdx ? ico('check') : ''}</span>${esc(t)}${k === stepIdx ? '…' : ''}</li>`).join('');
+}
+function onProgress(msg) {
+  const k = STEPS.findIndex(([, re]) => re.test(msg));
+  if (k >= 0) setStep(k);
+}
+
+/* ---------- planlama ---------- */
+let state = null, selected = 0, lastQuery = null;
 async function run() {
-  const params = new URLSearchParams({ from: $('#from').value.trim(), to: $('#to').value.trim(), scenario: $('#scenario').value });
-  if ($('#dep').value) params.set('dep', $('#dep').value);
-  if (userPos) params.set('near', `${userPos[1]},${userPos[0]}`);
-  history.replaceState(null, '', '?' + params);
-  try { localStorage.setItem('havarota.last', JSON.stringify({ from: params.get('from'), to: params.get('to') })); } catch {}
+  const to = $('#to').value.trim();
+  if (!to) { $('#to').focus(); return; }
+  const q = { from: fromQuery(), to, dep: depValue(), scenario, near: userPos || KIZILAY };
+  lastQuery = q;
+  const url = new URLSearchParams({ to });
+  if (customFrom) url.set('from', customFrom);
+  if (scenario !== 'live') url.set('scenario', scenario);
+  if (q.dep) url.set('dep', q.dep);
+  history.replaceState(null, '', '?' + url);
+  pushRecent(to);
   $('#go').disabled = true;
-  $('#results').innerHTML = '';
-  const progress = (m) => { $('#status').innerHTML = `<div class="msg info"><span class="spinner"></span>${esc(m)}</div>`; };
-  progress('Rotalar, yükseklik profili ve hava tahmini hesaplanıyor… (10-20 sn sürebilir)');
+  stepIdx = 0; setStep(0);
+  $('#loadTitle').textContent = `${to} için rota hazırlanıyor`;
+  show('loading');
+  layers.clearLayers();
+  // server.js sürümünde ilerleme olayı yok: adımları tahmini sürelerle ilerlet
+  if (!LOCAL) { let k = 0; fakeTimer = setInterval(() => setStep(Math.min(STEPS.length - 1, ++k)), 3500); }
   try {
-    let data;
-    if (LOCAL) {
-      data = await LOCAL.plan({ from: params.get('from'), to: params.get('to'), dep: params.get('dep'), scenario: params.get('scenario'), near: userPos || undefined, onProgress: progress });
-    } else {
-      const res = await fetch('/api/plan?' + params);
-      data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.statusText);
-    }
+    const data = await api.plan(q, onProgress);
     state = data;
-    selected = data.routes.findIndex((r) => r.recommended);
-    $('#status').innerHTML = '';
-    render();
-    if (matchMedia('(max-width: 860px)').matches) $('#results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    selected = 0;
+    renderResult();
+    show('result');
+    drawRoutes(true);
   } catch (e) {
-    $('#status').innerHTML = `<div class="msg err">Hesaplanamadı: ${esc(e.message)}</div>`;
+    show('result');
+    renderError(e);
   } finally {
+    clearInterval(fakeTimer);
     $('#go').disabled = false;
   }
+}
+
+function friendlyError(e) {
+  const m = String(e?.message || e);
+  if (/Adres bulunamadı: (.*)/.test(m)) return ['Adres bulunamadı', `"${m.match(/Adres bulunamadı: (.*)/)[1]}" bulunamadı. Mahalle ya da caddeyi ilçe veya şehirle birlikte yazmayı deneyin (ör. "Dikmen, Ankara").`];
+  if (/çok yakın/.test(m)) return ['Başlangıç ve varış çok yakın', 'İki nokta arasında 300 metreden az mesafe var. Farklı bir varış noktası deneyin.'];
+  if (/Rota bulunamadı/.test(m)) return ['Rota bulunamadı', 'Bu iki nokta arasında araçla gidilebilen bir yol bulunamadı. Adresi biraz değiştirip tekrar deneyin.'];
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return ['Bağlantı yok gibi görünüyor', 'İnternet bağlantınızı kontrol edip tekrar deneyin.'];
+  if (/429|503|Too Many/i.test(m)) return ['Servisler şu an yoğun', 'Harita ve hava servisleri yoğun. Birkaç saniye sonra tekrar deneyin.'];
+  if (/kalkış zamanı/i.test(m)) return ['Kalkış zamanı geçersiz', m];
+  return ['Rota hesaplanamadı', 'Beklenmeyen bir sorun oluştu. Birazdan tekrar deneyin. (Ayrıntı: ' + m.slice(0, 120) + ')'];
+}
+function renderError(e) {
+  const [t, msg] = friendlyError(e);
+  $('#result').innerHTML = `<div class="res-head"><button class="back" type="button" id="back" aria-label="Geri">${ico('back')}</button><div class="trip"><b>Yeni arama</b></div></div>
+    <div class="err" role="alert"><h3>${esc(t)}</h3><p>${esc(msg)}</p><button class="ghost" type="button" id="retry">Tekrar dene</button></div>`;
+  $('#back').onclick = () => show('home');
+  $('#retry').onclick = () => run();
+}
+
+/* ---------- karar cümlesi ---------- */
+const hazardLevel = (hz = {}) => {
+  const v = (k) => hz[k] || 0;
+  if (v('ice') >= 1.5 || v('snow') >= 1 || v('rain') >= 2 || v('hail') >= 2 || v('fog') >= 1.2 || v('wind') >= 1.5) return 'tehlikeli';
+  return Object.values(hz).some((s) => s >= 0.4) ? 'dikkat' : 'normal';
+};
+function routeWxLevel(r) {
+  let lv = 'normal';
+  for (const c of r.chunks) { const l = hazardLevel(c.hz); if (LEVEL_RANK[l] > LEVEL_RANK[lv]) lv = l; }
+  return lv;
+}
+// Türkçe bulunma eki: "Dikmen Caddesi" -> "Dikmen Caddesi'nde", "Kızılay" -> "Kızılay'da"
+function locative(name) {
+  const s = name.toLocaleLowerCase('tr');
+  const vowels = s.match(/[aeıioöuü]/g) || ['e'];
+  const back = 'aıou'.includes(vowels[vowels.length - 1]);
+  const last = s[s.length - 1];
+  const endsVowel = 'aeıioöuü'.includes(last);
+  const buffer = endsVowel && /\s/.test(name.trim()) ? 'n' : '';
+  const hard = !endsVowel && 'fstkçşhp'.includes(last);
+  return `${name}'${buffer}${hard ? 't' : 'd'}${back ? 'a' : 'e'}`;
+}
+function partOfDay(ms) {
+  const today = dayKey(Date.now()), d = dayKey(ms), h = localHour(ms);
+  const tomorrow = dayKey(Date.now() + 86400_000);
+  const part = h < 5 ? 'gece' : h < 11 ? 'sabah' : h < 17 ? 'öğleden sonra' : h < 22 ? 'akşam' : 'gece';
+  if (d === today) return part === 'öğleden sonra' ? 'Bugün' : `Bu ${part}`;
+  if (d === tomorrow) return `Yarın ${part}`;
+  return new Date(ms).toLocaleString('tr-TR', { weekday: 'long', timeZone: TZ }) + ' ' + part;
+}
+const mainName = (r) => r.roadNames?.[0]?.[0] || r.roads?.[0] || null;
+function distinctName(a, b) {
+  const other = new Set((b.roadNames || []).slice(0, 4).map(([n]) => n));
+  return (a.roadNames || []).find(([n, m]) => m >= 250 && !other.has(n))?.[0] || null;
+}
+function rampSentence(rp) {
+  const pct = Math.round(rp.max);
+  return rp.dir === 'iniş' ? `${rp.len} m'lik %${pct} iniş var, yavaş ve düşük viteste in.` : `${rp.len} m'lik %${pct} yokuş var; durmadan, sabit hızla çık.`;
+}
+function wxSentence(r) {
+  const s = r.wxSummary;
+  if (!s) return '';
+  const t = `${s.tMin < 0 ? '−' : ''}${Math.abs(s.tMin).toLocaleString('tr-TR', { maximumFractionDigits: 0 })} °C`;
+  const wet = s.precip48 >= 0.5 || s.snowDepthCm;
+  if (s.snowing) return `Yolda kar yağışı var (${t}): yavaş git, ani fren yapma.`;
+  if (s.tMin <= 0 && wet) return `Hava ${t} ve zemin ıslak: köprü, gölge ve inişlerde gizli buz olabilir.`;
+  if (s.tMin <= 0 && s.frost) return `Hava ${t}, nem yüksek: köprü ve gölgelerde kırağı olabilir.`;
+  if (s.tMin <= 2 && wet) return `Hava ${t}'ye düşüyor ve zemin ıslak: köprü ve gölgelerde dikkat.`;
+  if (s.tMin <= 0) return `Hava ${t}: gölgede kalan yerlerde buz olabilir.`;
+  return '';
+}
+function verdict(d) {
+  const rec = d.routes.find((r) => r.recommended) || d.routes[0];
+  const fast = d.routes.find((r) => r.fastest) || rec;
+  const lv = routeWxLevel(rec);
+  const lvAll = d.routes.reduce((a, r) => (LEVEL_RANK[routeWxLevel(r)] > LEVEL_RANK[a] ? routeWxLevel(r) : a), 'normal');
+  const when = partOfDay(d.departure);
+  const city = d.mode === 'sehir';
+  const recN = mainName(rec);
+  const dm = rec.durationMin - fast.durationMin;
+  let title, sub = '';
+  if (rec !== fast) {
+    const fastRamp = (fast.ramps || []).find((p) => p.name && !(rec.roadNames || []).some(([n]) => n === p.name));
+    const avoid = fastRamp ? `${fastRamp.name} ${fastRamp.dir === 'iniş' ? 'inişi' : 'yokuşu'}` : distinctName(fast, rec) || 'en hızlı yol';
+    const via = distinctName(rec, fast) || recN;
+    title = `${LEVEL_RANK[lvAll] ? 'Hava kötü: ' : ''}${avoid} yerine ${via ? `${via} üzerinden` : 'önerilen yoldan'} git${dm > 0 ? `, +${dm} dk` : ''}.`;
+    const pct = Math.round((1 - rec.totalRisk / Math.max(0.1, fast.totalRisk)) * 100);
+    sub = `En hızlı yola göre risk %${pct} daha düşük.`;
+  } else if (lv === 'normal' && lvAll === 'normal') {
+    title = `${when} yollar kuru${recN ? `. En iyi yol: ${recN}` : ''}.`;
+    sub = 'Normal sürüş; en hızlı rota aynı zamanda en güvenlisi.';
+  } else {
+    title = `${when} en güvenli yol${recN ? `: ${recN}` : ' en hızlı rota'}.`;
+    const rp = (rec.ramps || [])[0];
+    if (city && rp && rp.max >= 8) sub = (rp.name && rp.name !== recN ? `${locative(rp.name)} ` : '') + rampSentence(rp);
+    else sub = wxSentence(rec) || (d.routes.length > 1 ? 'Diğer seçeneklerden daha az riskli; yine de dikkatli sür.' : 'Dikkatli sür, takip mesafesini artır.');
+  }
+  return { title, sub, lv: LEVEL_RANK[lv] >= LEVEL_RANK[lvAll] ? lv : lvAll, rec, fast };
+}
+
+function warnings(r, lv) {
+  const out = [];
+  const wxLine = r.reasons.find((x) => /buz|Donma|Islak zemin|Kırağı/i.test(x) && !x.startsWith('⚠'));
+  if (wxLine && lv !== 'normal') out.push(wxLine.replace(/\s*\(çiy noktası ≈ sıcaklık\)/, ''));
+  const ws = r.reasons.filter((x) => x.startsWith('⚠')).map((x) => x.replace(/^⚠\s*/, ''));
+  ws.sort((a, b) => /dik (iniş|yokuş)/.test(b) - /dik (iniş|yokuş)/.test(a));
+  out.push(...ws);
+  if (!r.hillJunctions?.length && state.mode === 'sehir' && out.length < 3) out.push({ ok: 'Rotada dik eğimde kavşak yok' });
+  return out.slice(0, 3);
+}
+
+/* ---------- sonuç ekranı ---------- */
+function bestDeparture(d) {
+  if (!d.departures?.suggestion) return null;
+  const av = d.departures.options.filter((o) => o.available);
+  const now0 = av.find((o) => o.offsetH === 0);
+  const better = av.filter((o) => o.offsetH > 0).sort((x, y) => x.totalRisk - y.totalRisk)[0];
+  if (!now0 || !better) return null;
+  const pct = Math.round((1 - better.totalRisk / Math.max(0.1, now0.totalRisk)) * 100);
+  const how = pct >= 45 && pct <= 58 ? 'risk yarıya iner' : pct > 58 ? `risk %${pct} azalır` : `risk %${pct} azalır`;
+  return { title: `${better.offsetH} saat sonra (${fmtHM(better.departure)}) çıkarsan ${how}.`, sub: 'Acelen yoksa beklemek daha güvenli.' };
+}
+
+function renderResult() {
+  const d = state;
+  const v = verdict(d);
+  const rec = v.rec;
+  const fromN = esc(d.from.short || d.from.name), toN = esc(d.to.short || d.to.name);
+  const rk = RISK_TXT[rec.riskLevel] || ['Risk', 'dikkat'];
+  const dep = bestDeparture(d);
+  const ws = warnings(rec, v.lv);
+  const others = d.routes.length - 1;
+  $('#result').innerHTML = `
+    <div class="res-head">
+      <button class="back" type="button" id="back" aria-label="Yeni arama">${ico('back')}</button>
+      <div class="trip"><b>${fromN} → ${toN}</b><span>${d.departure > Date.now() + 5 * 60_000 ? 'Kalkış ' : ''}${fmtHM(d.departure)} · ${esc(d.modeLabel || '')}${d.scenario !== 'live' ? ' · Deneme modu' : ''}</span></div>
+    </div>
+    <div class="verdict lvl-${v.lv}">
+      <span class="badge">${v.lv === 'normal' ? 'Hava normal' : v.lv === 'dikkat' ? 'Hava: dikkat' : 'Hava: tehlikeli'}</span>
+      <h2>${esc(v.title)}</h2>
+      ${v.sub ? `<p>${esc(v.sub)}</p>` : ''}
+    </div>
+    ${dep ? `<div class="tip">${ico('time')}<div><b>${esc(dep.title)}</b>${esc(dep.sub)}</div></div>` : ''}
+    <article class="rec lvl-${rk[1]}" aria-label="Önerilen rota">
+      <div class="top"><span class="tag">Önerilen rota</span><span class="badge">${rk[0]}</span></div>
+      <div class="big"><span class="dur">${rec.durationMin >= 60 ? `${Math.floor(rec.durationMin / 60)}<small>sa</small> ${rec.durationMin % 60}` : rec.durationMin}<small>dk</small></span><span class="km">${fmtKm(rec.distanceKm)}</span></div>
+      ${mainName(rec) ? `<p class="via">${esc(rec.roadNames.slice(0, 2).map(([n]) => n).join(', ') || mainName(rec))} üzerinden</p>` : ''}
+      ${ws.length ? `<ul class="warns">${ws.map((w) => (typeof w === 'object' ? `<li class="okk">${ico('check')}<span>${esc(w.ok)}</span></li>` : `<li>${ico('alert')}<span>${esc(w)}</span></li>`)).join('')}</ul>` : ''}
+      <a class="primary" href="${esc(rec.gmaps)}" target="_blank" rel="noopener">${ico('nav')}Google Maps ile başla</a>
+    </article>
+    <details class="more" id="more">
+      <summary><div>Detaylar<small>${others ? `${others} rota daha · ` : ''}profil · ${d.departures ? 'kalkış saati' : 'gerekçeler'}</small></div>${ico('chev', '').replace('class="i"', 'class="i chev"')}</summary>
+      <div class="more-body" id="moreBody"></div>
+    </details>`;
+  $('#back').onclick = () => { show('home'); history.replaceState(null, '', location.pathname); fitHome(); };
+  renderDetails();
+}
+
+function routeColor(i) { return i === 0 ? 'var(--brand)' : ROUTE_ALT[(i - 1) % ROUTE_ALT.length]; }
+function renderDetails() {
+  const d = state;
+  const r = d.routes[selected];
+  const fast = d.routes.find((x) => x.fastest);
+  const list = d.routes.map((x, i) => {
+    const rk = RISK_TXT[x.riskLevel] || ['Risk', 'dikkat'];
+    const dm = x.durationMin - d.routes[0].durationMin;
+    return `<button type="button" class="ritem lvl-${rk[1]} ${i === selected ? 'sel' : ''}" data-i="${i}" aria-pressed="${i === selected}">
+      <span class="sw" style="background:${routeColor(i)}"></span>
+      <b>${i === 0 ? 'Önerilen' : `Rota ${i + 1}`}${x.fastest && i !== 0 ? ' · en hızlı' : ''}${mainName(x) ? ` · ${esc(mainName(x))}` : ''}</b>
+      <span class="badge" title="Risk puanı ${fmtRisk(x.totalRisk)}">${rk[0].replace(' risk', '')}</span>
+      <span class="meta">${fmtDur(x.durationMin)} · ${fmtKm(x.distanceKm)}${i ? ` · ${dm > 0 ? '+' + dm : dm < 0 ? dm : '±0'} dk` : ''}</span>
+    </button>`;
+  }).join('');
+  const legend = `<div class="block legend"><h3>HARİTA AÇIKLAMASI</h3>
+    <div class="sc">${SCALE.map(([, c]) => `<span style="background:${c}"></span>`).join('')}</div><div class="lb"><span>düşük</span><span>orta</span><span>yüksek</span><span>çok yüksek</span></div>
+    <p>Seçili rota mavi; riskli kesimler km başına risk yoğunluğuna göre turuncu/kırmızı vurgulanır. Kırmızı daire firkete, turuncu üçgen dik eğimde kavşaktır (yokuşta dur-kalk). Diğer rotalar soluk çizgidir.</p></div>`;
+  $('#moreBody').innerHTML = `
+    ${d.routes.length > 1 ? `<div class="block"><h3>TÜM ROTALAR</h3><div class="rlist">${list}</div></div>` : ''}
+    <div class="block"><h3>${selected === 0 ? 'ÖNERİLEN ROTA' : `ROTA ${selected + 1}`} · YÜKSEKLİK PROFİLİ</h3>${profileSVG(r)}</div>
+    <div class="block"><h3>GEREKÇELER</h3><ul class="reasons">${r.reasons.map((x) => (x.startsWith('⚠') ? `<li class="w">${esc(x.replace(/^⚠\s*/, ''))}</li>` : `<li>${esc(x)}</li>`)).join('')}</ul>
+      ${selected !== 0 ? `<a class="ghost" style="margin-top:12px" href="${esc(r.gmaps)}" target="_blank" rel="noopener">${ico('nav')}Bu rotayla Google Maps</a>` : ''}</div>
+    ${depTable(d)}
+    ${legend}`;
+  $('#moreBody').querySelectorAll('.ritem').forEach((b) => (b.onclick = () => { selected = +b.dataset.i; renderDetails(); drawRoutes(false); }));
 }
 
 function profileSVG(r) {
   const p = r.terrain.elevProfile;
   if (!p.length) return '';
-  const W = 360, H = 80, maxD = p[p.length - 1][0] || 1;
+  const W = 360, H = 90, maxD = p[p.length - 1][0] || 1;
   const es = p.map((x) => x[1]);
-  const lo = Math.max(0, Math.min(...es) - 50), hi = Math.max(...es) + 50;
-  const X = (d) => (d / maxD) * W, Y = (e) => H - ((e - lo) / (hi - lo)) * (H - 4);
+  const lo = Math.max(0, Math.min(...es) - 20), hi = Math.max(...es) + 20;
+  const X = (d) => (d / maxD) * W, Y = (e) => H - 6 - ((e - lo) / (hi - lo)) * (H - 12);
   const pts = p.map(([d, e]) => `${X(d).toFixed(1)},${Y(e).toFixed(1)}`).join(' ');
-  // risk yoğunluğu bandı (alt şerit)
   const band = r.chunks.map((c) => `<rect x="${X(c.d0).toFixed(1)}" y="${H - 5}" width="${Math.max(0.6, X(c.d1) - X(c.d0)).toFixed(1)}" height="5" fill="${riskColor(c.density)}"/>`).join('');
-  const grid = [1000, 1500, 2000].filter((v) => v > lo && v < hi).map((v) => `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#c9d3de" stroke-dasharray="3 3"/><text x="2" y="${Y(v) - 2}" font-size="9" fill="#8796a8">${v} m</text>`).join('');
   return `<div class="profile"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Yükseklik profili, en yüksek ${r.terrain.maxElev} metre">
-    ${grid}<polygon points="0,${H} ${pts} ${W},${H}" fill="#dbe7f6"/><polyline points="${pts}" fill="none" stroke="#1557c0" stroke-width="1.6" vector-effect="non-scaling-stroke"/>${band}</svg>
-    <div class="cap"><span>0 km</span><span>Yükseklik profili · en yüksek ${r.terrain.maxElev} m · alt şerit: risk</span><span>${r.distanceKm} km</span></div></div>`;
+    <polygon points="0,${H - 5} ${pts} ${W},${H - 5}" fill="var(--brand-soft)"/><polyline points="${pts}" fill="none" stroke="var(--brand)" stroke-width="2" vector-effect="non-scaling-stroke"/>${band}</svg>
+    <div class="cap"><span>0 km</span><span>${fmtKm(r.distanceKm)}</span></div>
+    <p class="sub" style="margin:6px 0 0">Rakım ${Math.round(Math.min(...es))}–${r.terrain.maxElev} m · en dik yer %${Math.round(r.terrain.maxGrade)} · alt şerit: risk</p></div>`;
 }
 
-function depBox(d) {
-  if (!d) return state.scenario !== 'live' ? `<div class="msg info" style="margin:0">Senaryo modunda hava her yerde ve her saatte aynı kabul edilir; kalkış saati karşılaştırması yalnızca canlı tahminde yapılır.</div>` : '';
-  const av = d.options.filter((o) => o.available);
-  if (!av.length) return '<div class="msg info" style="margin:0">Bu kalkış zamanı için tahmin bulunamadı (en fazla ~6 gün ileri).</div>';
-  const max = Math.max(1, ...av.map((o) => o.totalRisk));
+function depTable(d) {
+  if (!d.departures) return d.scenario !== 'live' ? `<div class="block"><h3>KALKIŞ SAATİ</h3><p class="sub" style="margin:0">Deneme modunda hava her saatte aynı kabul edilir; kalkış saati karşılaştırması yalnızca canlı tahminde yapılır.</p></div>` : '';
+  const av = d.departures.options.filter((o) => o.available);
+  if (!av.length) return `<div class="block"><h3>KALKIŞ SAATİ</h3><p class="sub" style="margin:0">Bu kalkış zamanı için tahmin yok (en fazla ~6 gün ileri).</p></div>`;
+  const max = Math.max(0.1, ...av.map((o) => o.totalRisk));
   const best = av.reduce((a, b) => (b.totalRisk < a.totalRisk ? b : a));
-  const rows = d.options.map((o) => o.available
-    ? `<tr class="${o === best ? 'best' : ''}"><td style="width:92px">${o.offsetH ? '+' + o.offsetH + ' sa' : 'Şimdi'} <span style="color:var(--muted);font-weight:400">${fmtTime(o.departure).split(' ').pop()}</span></td>
-       <td><div class="bar"><i style="width:${(o.totalRisk / max) * 100}%;background:${riskColor(o.totalRisk / Math.max(1, state.routes[o.bestRoute]?.distanceKm || 1))}"></i></div></td>
-       <td style="width:52px;text-align:right">${fmtRisk(o.totalRisk)}</td></tr>`
-    : `<tr><td>+${o.offsetH} sa</td><td colspan="2" style="color:var(--muted)">tahmin yok</td></tr>`).join('');
-  return `<div class="dep"><h3>Daha iyi kalkış saati</h3>
-    <p class="sug">${d.suggestion ? esc(d.suggestion) : 'Şimdiki kalkış, önümüzdeki 6 saatin en düşük riskli (ya da ona çok yakın) seçeneği.'}</p>
-    <table>${rows}</table><p class="hint" style="margin-top:6px">Her saat için en uygun rotanın toplam risk puanı.</p></div>`;
+  const rows = d.departures.options.map((o) => o.available
+    ? `<tr class="${o === best ? 'best' : ''}"><td class="t">${o.offsetH ? '+' + o.offsetH + ' sa' : 'Şimdi'} <span style="color:var(--muted);font-weight:400">${fmtHM(o.departure)}</span></td>
+       <td><div class="bar"><i style="width:${Math.max(2, (o.totalRisk / max) * 100)}%;background:${riskColor(o.totalRisk / Math.max(1, d.routes[o.bestRoute]?.distanceKm || 1))}"></i></div></td>
+       <td class="v">${fmtRisk(o.totalRisk)}</td></tr>`
+    : `<tr><td class="t">+${o.offsetH} sa</td><td colspan="2" style="color:var(--muted)">tahmin yok</td></tr>`).join('');
+  return `<div class="block"><h3>KALKIŞ SAATİNE GÖRE RİSK</h3><table class="dept">${rows}</table>
+    <p class="sub" style="margin-top:6px">${d.departures.suggestion ? esc(d.departures.suggestion) : 'Şimdi çıkmak, önümüzdeki 6 saatin en düşük riskli (ya da ona çok yakın) seçeneği.'} Her saat için en uygun rotanın toplam risk puanı.</p></div>`;
 }
 
-function render() {
-  const d = state;
-  const fromN = esc(d.from.short || d.from.name), toN = esc(d.to.short || d.to.name);
-  const rec = d.routes.find((r) => r.recommended), fast = d.routes.find((r) => r.fastest);
-  const head = `<div class="summary"><b>${fromN} → ${toN}</b> <span class="mode">${esc(d.modeLabel || '')}</span><br>${fmtTime(d.departure)} · ${esc(d.scenarioLabel)}<br>
-    ${d.routes.length} rota değerlendirildi. ${rec === fast ? 'En hızlı rota aynı zamanda en güvenlisi.' : `Önerilen rota en hızlıdan <b>${rec.durationMin - fast.durationMin} dk</b> uzun ama risk <b>%${Math.round((1 - rec.totalRisk / Math.max(1, fast.totalRisk)) * 100)}</b> daha düşük.`}</div>`;
-  const cards = d.routes.map((r, i) => `
-    <div class="card ${i === selected ? 'sel' : ''}" data-i="${i}" tabindex="0" role="button" aria-pressed="${i === selected}">
-      <div class="top"><span class="swatch" style="background:${ROUTE_COLORS[i % ROUTE_COLORS.length]}"></span>
-        <strong>Rota ${i + 1}</strong>
-        ${r.recommended ? '<span class="badge b-rec">Önerilen</span>' : ''}${r.fastest ? '<span class="badge b-fast">En hızlı</span>' : ''}
-        <span class="lvl" style="margin-left:auto;color:${LVL_COLOR[r.riskLevel]}">● ${esc(r.riskLevel)} risk</span></div>
-      <div class="roads">${r.roads.map(esc).join(' · ')}</div>
-      <div class="stats">
-        <div class="stat"><div class="k">Süre</div><div class="v">${fmtDur(r.durationMin)}</div></div>
-        <div class="stat"><div class="k">Mesafe</div><div class="v">${r.distanceKm < 40 ? r.distanceKm.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : Math.round(r.distanceKm)} km</div></div>
-        <div class="stat"><div class="k">Risk puanı</div><div class="v" style="color:${LVL_COLOR[r.riskLevel]}">${fmtRisk(r.totalRisk)}</div></div>
-      </div>
-      <ul>${r.reasons.map((x) => (x.startsWith('⚠') ? `<li class="w">${esc(x)}</li>` : `<li>${esc(x)}</li>`)).join('')}</ul>
-      ${profileSVG(r)}
-      <div class="actions"><a href="${esc(r.gmaps)}" target="_blank" rel="noopener">Google Maps'te aç ↗</a></div>
-    </div>`).join('');
-  const legend = `<div class="legend"><h3>Harita açıklaması</h3>Seçili rota, 2 km'lik parçaların km başına risk yoğunluğuna göre renklenir:
-    <div class="sc">${SCALE.map(([, c]) => `<span style="background:${c}"></span>`).join('')}</div><div class="lb"><span>düşük</span><span>orta</span><span>yüksek</span><span>çok yüksek</span></div>
-    <span style="color:#c62828;font-weight:800">⟲</span> firkete (≥120°), küçük noktalar keskin viraj (≥60°), <span style="color:#e65100;font-weight:800">▲</span> dik eğimde kavşak (yokuşta dur-kalk). Diğer rotalar ince çizgiyle gösterilir.</div>`;
-  $('#results').innerHTML = head + depBox(d.departures) + cards + legend;
-  $('#results').querySelectorAll('.card').forEach((el) => {
-    const pick = () => { selected = +el.dataset.i; render(); };
-    el.addEventListener('click', (e) => { if (!e.target.closest('a')) pick(); });
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-  });
-  drawMap();
-}
-
+/* ---------- harita çizimi ---------- */
 function chunkAt(r, d) {
   let lo = 0, hi = r.chunks.length - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (r.chunks[m].d0 <= d) lo = m; else hi = m - 1; }
   return r.chunks[lo];
 }
-
-function drawMap() {
+const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function fitHome() { const [lon, lat] = origin(); map.setView([lat, lon], 13); }
+function drawRoutes(fit) {
   layers.clearLayers();
+  if (!state || $('#result').hidden) return;
   const d = state;
-  // önce seçili olmayanlar (altta), sonra seçili rota (üstte)
+  const brand = cssVar('--brand'), casing = cssVar('--casing'), alt = cssVar('--alt-route');
   d.routes.forEach((r, i) => {
     if (i === selected) return;
-    const pl = L.polyline(r.line.map((p) => [p[0], p[1]]), { color: ROUTE_COLORS[i % ROUTE_COLORS.length], weight: 4, opacity: 0.55, dashArray: r.recommended ? null : '6 6' })
-      .bindTooltip(`Rota ${i + 1}: ${fmtDur(r.durationMin)}, risk ${fmtRisk(r.totalRisk)}`).on('click', () => { selected = i; render(); });
-    layers.addLayer(pl);
+    layers.addLayer(L.polyline(r.line.map((p) => [p[0], p[1]]), { color: alt, weight: 5, opacity: 0.45 })
+      .bindTooltip(`${i === 0 ? 'Önerilen' : `Rota ${i + 1}`}: ${fmtDur(r.durationMin)}`).on('click', () => { selected = i; renderDetails(); drawRoutes(false); }));
   });
   const r = d.routes[selected];
-  // beyaz kontur + risk renkli parçalar
-  layers.addLayer(L.polyline(r.line.map((p) => [p[0], p[1]]), { color: '#fff', weight: 10, opacity: 0.95 }));
+  const ll = r.line.map((p) => [p[0], p[1]]);
+  layers.addLayer(L.polyline(ll, { color: casing, weight: 12, opacity: 0.95 }));
+  layers.addLayer(L.polyline(ll, { color: brand, weight: 7, opacity: 1 }));
+  // Riskli kesimler (km başına yoğunluk >= 1,5) turuncu/kırmızı vurgulanır
   let seg = [], segColor = null;
-  const flush = () => { if (seg.length > 1) layers.addLayer(L.polyline(seg, { color: segColor, weight: 6, opacity: 1 })); };
+  const flush = () => { if (seg.length > 1 && segColor) layers.addLayer(L.polyline(seg, { color: segColor, weight: 8, opacity: 1 })); };
   for (const [lat, lon, km] of r.line) {
     const c = chunkAt(r, km * 1000);
-    const col = riskColor(c ? c.density : 0);
+    const den = c ? c.density : 0;
+    const col = den >= 3.5 ? '#ff4d4f' : den >= 1.5 ? '#ff8a1f' : null;
     if (col !== segColor) { if (seg.length) { seg.push([lat, lon]); flush(); } seg = [[lat, lon]]; segColor = col; } else seg.push([lat, lon]);
   }
   flush();
   for (const cp of r.curvePoints) {
-    if (cp.hairpin) layers.addLayer(L.marker(cp.c, { icon: L.divIcon({ className: 'hp-icon', html: '⟲', iconSize: [18, 18] }), title: `Firkete (${cp.deg}°)` }).bindTooltip(`Firkete · ${cp.deg}° dönüş`));
-    else layers.addLayer(L.circleMarker(cp.c, { radius: 3, color: '#6b2a00', weight: 1, fillColor: '#ffb74d', fillOpacity: 1 }).bindTooltip(`Keskin viraj · ${cp.deg}°`));
+    if (cp.hairpin) layers.addLayer(L.marker(cp.c, { icon: L.divIcon({ className: 'hp-icon', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 21V9a4 4 0 0 1 8 0v12"/></svg>', iconSize: [22, 22] }), title: `Firkete (${cp.deg}°)` }).bindTooltip(`Firkete · ${cp.deg}° dönüş`));
   }
   for (const h of r.hillJunctions || []) {
-    layers.addLayer(L.marker(h.c, { icon: L.divIcon({ className: 'hj-icon', iconSize: [16, 14], iconAnchor: [8, 10] }), title: 'Yokuşta kavşak' })
-      .bindTooltip(`${esc(h.name || 'Kavşak')} · ${h.km.toLocaleString('tr-TR')}. km · %${Math.abs(h.grade).toFixed(0)} ${h.grade > 0 ? 'yokuşta' : 'inişte'} kavşak${h.turn ? ' (dönüş)' : ''}`));
+    layers.addLayer(L.marker(h.c, { icon: L.divIcon({ className: 'hj-icon', iconSize: [12, 11], iconAnchor: [6, 8] }), title: 'Yokuşta kavşak' })
+      .bindTooltip(`${esc(h.name || 'Kavşak')} · %${Math.abs(h.grade).toFixed(0)} ${h.grade > 0 ? 'yokuşta' : 'inişte'} kavşak${h.turn ? ' (dönüş)' : ''}`));
   }
-  const pin = (cls, c, t) => L.marker([c[1], c[0]], { icon: L.divIcon({ className: 'pin ' + cls, iconSize: [26, 26], iconAnchor: [13, 26] }), title: t }).bindTooltip(t);
-  layers.addLayer(pin('a', d.from.c, 'Başlangıç: ' + esc(d.from.short || d.from.name)));
-  layers.addLayer(pin('b', d.to.c, 'Varış: ' + esc(d.to.short || d.to.name)));
-  map.fitBounds(L.latLngBounds(d.routes.flatMap((x) => x.line.map((p) => [p[0], p[1]]))), { padding: [24, 24] });
+  layers.addLayer(L.marker([d.from.c[1], d.from.c[0]], { icon: L.divIcon({ className: 'me-dot', iconSize: [20, 20] }), title: 'Başlangıç' }).bindTooltip('Başlangıç: ' + esc(d.from.short || d.from.name)));
+  layers.addLayer(L.marker([d.to.c[1], d.to.c[0]], { icon: L.divIcon({ className: 'dest-pin', iconSize: [30, 30], iconAnchor: [15, 30] }), title: 'Varış' }).bindTooltip('Varış: ' + esc(d.to.short || d.to.name)));
+  if (fit) map.fitBounds(L.latLngBounds(d.routes.flatMap((x) => x.line.map((p) => [p[0], p[1]]))), fitPad());
 }
+
+/* ---------- açılış ---------- */
+(async function init() {
+  setPlaceChips(); renderRecent(); updateFromLabel(); updateDepLabel();
+  api.scenarios().then((s) => {
+    scenarioNames = s;
+    $('#scenario').innerHTML = Object.entries(s).map(([k, v]) => `<option value="${esc(k)}">${esc(k === 'live' ? 'Kapalı — canlı hava tahmini' : v)}</option>`).join('');
+    $('#scenario').value = scenario;
+    setScenario(scenario);
+  }).catch(() => {});
+  const q = new URLSearchParams(location.search);
+  if (q.get('scenario')) { scenario = q.get('scenario'); $('#demoFlag').hidden = scenario === 'live'; }
+  if (q.get('from')) { customFrom = q.get('from'); updateFromLabel(); }
+  if (q.get('dep')) { $('#depSel').value = 'custom'; $('#dep').hidden = false; $('#dep').value = q.get('dep'); updateDepLabel(); }
+  const pos = await locate();
+  if (pos) userPos = pos;
+  updateFromLabel(); showMe(); fitHome();
+  if (q.get('to')) { $('#to').value = q.get('to'); syncClear(); run(); }
+  loadConditions();
+})();
+window.addEventListener('resize', () => map.invalidateSize());
 </script>
 </body>
 </html>
