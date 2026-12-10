@@ -1,0 +1,1518 @@
+<!doctype html>
+<!-- OTOMATİK ÜRETİLDİ: node tools/build-web.mjs — düzenlemeyi lib/ ve public/index.html üzerinde yapın. 2026-12-10 -->
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HavaRota — Kötü havada daha güvenli rota (sunucusuz)</title>
+<meta name="description" content="Kar, tipi, buzlanma ve sağanakta dik yokuş, firkete ve yüksek geçitlerden kaçınan rota danışmanı (prototip).">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+  :root {
+    --bg: #f5f7fa; --panel: #ffffff; --ink: #14202e; --muted: #5b6b7d; --line: #e2e8ef;
+    --brand: #1557c0; --brand-ink: #ffffff; --ok: #1f8a4c; --warn: #c77700; --bad: #c62828;
+    --radius: 12px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 16px rgba(16,24,40,.06);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; color: var(--ink); background: var(--bg); }
+  .app { display: grid; grid-template-columns: 420px 1fr; height: 100vh; height: 100dvh; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
+  header { padding: 16px 20px 8px; display: flex; align-items: center; gap: 10px; }
+  header .logo { width: 34px; height: 34px; border-radius: 9px; background: var(--brand); display: grid; place-items: center; flex: none; }
+  header h1 { font-size: 19px; margin: 0; letter-spacing: -.01em; }
+  header p { margin: 0; color: var(--muted); font-size: 13px; }
+  form { padding: 8px 20px 16px; display: grid; gap: 10px; border-bottom: 1px solid var(--line); }
+  label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+  input, select { font: inherit; font-size: 16px; color: var(--ink); padding: 11px 12px; border: 1px solid #cfd8e3; border-radius: 10px; background: #fff; width: 100%; min-height: 50px; }
+  input:focus, select:focus { outline: 2px solid #9cc0f5; border-color: var(--brand); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .swap { position: relative; }
+  .swap button { position: absolute; right: 8px; top: -16px; z-index: 1; border: 1px solid var(--line); background: #fff; border-radius: 50%; width: 30px; height: 30px; cursor: pointer; color: var(--muted); font-size: 15px; }
+  button.primary { font: inherit; font-size: 17px; font-weight: 700; background: var(--brand); color: var(--brand-ink); border: 0; border-radius: 12px; padding: 14px; cursor: pointer; min-height: 56px; }
+  .inrow { display: flex; gap: 8px; }
+  .inrow input { flex: 1; }
+  button.loc { font: inherit; font-size: 14px; font-weight: 650; white-space: nowrap; border: 1px solid #cfe0fa; background: #eef4fd; color: var(--brand); border-radius: 10px; padding: 0 12px; min-height: 50px; cursor: pointer; }
+  .mode { display: inline-block; font-size: 12px; font-weight: 700; background: #fff4e0; color: #7a4a00; border-radius: 99px; padding: 2px 9px; margin-left: 4px; }
+  .hj-icon { width: 0 !important; height: 0 !important; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 14px solid #e65100; filter: drop-shadow(0 1px 1px rgba(0,0,0,.45)); }
+  button.primary:disabled { opacity: .6; cursor: progress; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 0; }
+  #status { padding: 0 20px; }
+  .msg { margin: 12px 0 0; padding: 10px 12px; border-radius: 9px; font-size: 14px; }
+  .msg.err { background: #fdecec; color: #8a1c1c; }
+  .msg.info { background: #eef4fd; color: #1d3f73; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #9cc0f5; border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #results { padding: 12px 20px 24px; display: grid; gap: 12px; }
+  .summary { font-size: 13.5px; color: var(--muted); }
+  .summary b { color: var(--ink); }
+  .card { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; background: #fff; box-shadow: var(--shadow); cursor: pointer; transition: border-color .15s; }
+  .card.sel { border-color: var(--brand); box-shadow: 0 0 0 2px #cfe0fa, var(--shadow); }
+  .card .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+  .badge { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 99px; text-transform: uppercase; letter-spacing: .03em; }
+  .b-rec { background: var(--brand); color: #fff; }
+  .b-fast { background: #eef1f5; color: #34495e; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+  .stat { background: var(--bg); border-radius: 9px; padding: 8px 10px; }
+  .stat .k { font-size: 11.5px; color: var(--muted); }
+  .stat .v { font-size: 18px; font-weight: 700; }
+  .lvl { font-size: 12px; font-weight: 700; }
+  .roads { font-size: 13px; color: var(--muted); }
+  .card ul { margin: 8px 0 0; padding-left: 18px; font-size: 13.5px; }
+  .card li { margin: 2px 0; }
+  .card li.w { list-style: none; margin-left: -18px; color: #7a3d00; }
+  .profile { margin-top: 10px; }
+  .profile svg { width: 100%; height: 86px; display: block; }
+  .profile .cap { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+  .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .actions a { font-size: 15px; font-weight: 650; color: var(--brand); text-decoration: none; border: 1px solid #cfe0fa; border-radius: 10px; padding: 11px 14px; min-height: 46px; display: inline-flex; align-items: center; }
+  .actions a:hover { background: #eef4fd; }
+  .dep { border: 1px solid #d7e6d9; background: #f3faf4; border-radius: var(--radius); padding: 12px 14px; }
+  .dep h3, .legend h3 { margin: 0 0 6px; font-size: 14px; }
+  .dep .sug { font-weight: 650; color: #1b5e33; margin: 0 0 8px; }
+  .dep table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .dep td { padding: 3px 0; }
+  .dep .bar { height: 8px; border-radius: 4px; background: #dfe7ef; overflow: hidden; }
+  .dep .bar i { display: block; height: 100%; }
+  .dep tr.best td { font-weight: 700; }
+  .legend { font-size: 12.5px; color: var(--muted); }
+  .legend .sc { display: flex; gap: 0; border-radius: 4px; overflow: hidden; margin: 4px 0; }
+  .legend .sc span { flex: 1; height: 8px; }
+  .legend .lb { display: flex; justify-content: space-between; }
+  footer { margin-top: auto; padding: 12px 20px 16px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+  #map { height: 100%; width: 100%; background: #dde5ec; }
+  .mapwrap { position: relative; }
+  .hp-icon { background: #fff; border: 2px solid #c62828; border-radius: 50%; width: 18px !important; height: 18px !important; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #c62828; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .pin { width: 26px !important; height: 26px !important; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  .pin.a { background: #1f8a4c; } .pin.b { background: #14202e; }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 38vh auto; height: auto; min-height: 100dvh; }
+    .mapwrap { order: -1; position: sticky; top: 0; height: 38vh; z-index: 5; box-shadow: 0 2px 8px rgba(16,24,40,.15); }
+    aside { border-right: 0; overflow: visible; position: relative; z-index: 1; }
+    header { padding-top: 18px; }
+    .row2 { grid-template-columns: 1fr; }
+    #results { scroll-margin-top: calc(38vh + 8px); }
+    button.loc { padding: 0 10px; }
+    .stats .v { font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <header>
+      <div class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19c4-1 5-6 9-6s5 5 9 6"/><path d="M12 3v4M8.5 5.5l1.5 1.5M15.5 5.5 14 7"/></svg>
+      </div>
+      <div>
+        <h1>HavaRota</h1>
+        <p>Kötü havada dik yokuş, firkete ve yüksek geçitlerden kaçınan rota</p>
+      </div>
+    </header>
+    <form id="f" autocomplete="off">
+      <label>Nereden <span class="inrow"><input id="from" name="from" required placeholder="ör. Kızılay, Ankara" value="Kızılay"><button type="button" class="loc" id="locBtn" title="Konumumu kullan">📍 Bulunduğum yer</button></span></label>
+      <div class="swap"><button type="button" id="swapBtn" title="Yer değiştir" aria-label="Başlangıç ve varışı değiştir">⇅</button></div>
+      <label>Nereye <input id="to" name="to" required placeholder="ör. Dikmen" value="Dikmen"></label>
+      <div class="row2">
+        <label>Kalkış <input id="dep" name="dep" type="datetime-local"></label>
+        <label>Hava <select id="scenario" name="scenario"><option value="live">Canlı tahmin</option></select></label>
+      </div>
+      <button class="primary" id="go" type="submit">Güvenli rotayı bul</button>
+      <p class="hint">Canlı tahmin: varış saatinizde rota boyunca Open-Meteo tahmini (son 48 saat yağışı, kırağı ve kar örtüsüyle buz riski). Senaryolar: hava her yerde aynı varsayılır, rotaların arazisini karşılaştırmak içindir. 40 km'den kısa rotalarda şehir içi modu (kısa dik rampalar, yokuşta kavşaklar) otomatik açılır.</p>
+    </form>
+    <div id="status" aria-live="polite"></div>
+    <div id="results"></div>
+    <footer>
+      Prototip — karar desteği içindir, sürüş güvenliğinin garantisi değildir. Yola çıkmadan önce
+      <a href="https://www.kgm.gov.tr" target="_blank" rel="noopener">KGM yol durumu</a> ve
+      <a href="https://www.mgm.gov.tr" target="_blank" rel="noopener">MGM uyarılarını</a> kontrol edin.
+      Veri: © OpenStreetMap katkıcıları, OSRM, Open-Meteo, AWS Terrain Tiles. Şehir içi eğimler 30 m'lik yüzey modelinden (binalar dahil) hesaplanır; kaba bir tahmindir.
+    </footer>
+  </aside>
+  <div class="mapwrap"><div id="map" role="region" aria-label="Harita"></div></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+"use strict";
+// ---- lib/geo.js ----
+const __m_geo = (() => {
+// Geometri yardımcıları: mesafe, yeniden örnekleme, yön (heading)
+const R = 6371000;
+const rad = (d) => (d * Math.PI) / 180;
+const deg = (r) => (r * 180) / Math.PI;
+
+function haversine([lon1, lat1], [lon2, lat2]) {
+  const dLat = rad(lat2 - lat1);
+  const dLon = rad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function bearing([lon1, lat1], [lon2, lat2]) {
+  const y = Math.sin(rad(lon2 - lon1)) * Math.cos(rad(lat2));
+  const x =
+    Math.cos(rad(lat1)) * Math.sin(rad(lat2)) -
+    Math.sin(rad(lat1)) * Math.cos(rad(lat2)) * Math.cos(rad(lon2 - lon1));
+  return (deg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function angleDiff(a, b) {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+
+/** Kümülatif mesafeler (metre) */
+function cumulative(coords) {
+  const out = [0];
+  for (let i = 1; i < coords.length; i++) out.push(out[i - 1] + haversine(coords[i - 1], coords[i]));
+  return out;
+}
+
+/** Çizgiyi sabit adımla yeniden örnekler. Dönen: [{c:[lon,lat], d:metre}] */
+function resample(coords, step) {
+  const cum = cumulative(coords);
+  const total = cum[cum.length - 1];
+  const out = [];
+  let j = 0;
+  for (let d = 0; d <= total; d += step) {
+    while (j < cum.length - 2 && cum[j + 1] < d) j++;
+    const seg = cum[j + 1] - cum[j] || 1;
+    const t = Math.min(1, Math.max(0, (d - cum[j]) / seg));
+    const [a, b] = [coords[j], coords[j + 1]];
+    out.push({ c: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], d });
+  }
+  if (out.length && out[out.length - 1].d < total) out.push({ c: coords[coords.length - 1], d: total });
+  return out;
+}
+
+/** Bir noktayı verilen yön ve mesafede kaydırır */
+function offset([lon, lat], brng, dist) {
+  const d = dist / R;
+  const b = rad(brng);
+  const la1 = rad(lat);
+  const lo1 = rad(lon);
+  const la2 = Math.asin(Math.sin(la1) * Math.cos(d) + Math.cos(la1) * Math.sin(d) * Math.cos(b));
+  const lo2 =
+    lo1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la1), Math.cos(d) - Math.sin(la1) * Math.sin(la2));
+  return [deg(lo2), deg(la2)];
+}
+
+/** Douglas-Peucker sadeleştirme (yaklaşık metre toleransı). Girdi/çıktı: [[lon,lat,...rest]] */
+function simplify(coords, tolM = 15) {
+  if (coords.length < 3) return coords.slice();
+  const k = 111_320;
+  const cos = Math.cos(rad(coords[0][1]));
+  const xy = coords.map((c) => [c[0] * k * cos, c[1] * k]);
+  const keep = new Uint8Array(coords.length);
+  keep[0] = keep[coords.length - 1] = 1;
+  const stack = [[0, coords.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const [ax, ay] = xy[a], [bx, by] = xy[b];
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
+    let best = -1, bi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const t = Math.max(0, Math.min(1, ((xy[i][0] - ax) * dx + (xy[i][1] - ay) * dy) / L2));
+      const ex = ax + t * dx - xy[i][0], ey = ay + t * dy - xy[i][1];
+      const d = ex * ex + ey * ey;
+      if (d > best) { best = d; bi = i; }
+    }
+    if (bi > 0 && best > tolM * tolM) { keep[bi] = 1; stack.push([a, bi], [bi, b]); }
+  }
+  return coords.filter((_, i) => keep[i]);
+}
+
+/**
+ * İki çizginin örtüşme oranı: a'nın (step m'de örneklenmiş) noktalarının kaçta kaçı b'ye tol m'den yakın.
+ * Basit ızgara indeksi ile O(n).
+ */
+function overlapRatio(a, b, step = 200, tol = 120) {
+  const pa = resample(a, step), pb = resample(b, step / 2);
+  const cell = 0.002; // ~200 m
+  const grid = new Map();
+  for (const p of pb) {
+    const key = `${Math.floor(p.c[0] / cell)},${Math.floor(p.c[1] / cell)}`;
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(p.c);
+  }
+  let hit = 0;
+  for (const p of pa) {
+    const gx = Math.floor(p.c[0] / cell), gy = Math.floor(p.c[1] / cell);
+    let ok = false;
+    for (let dx = -1; dx <= 1 && !ok; dx++) for (let dy = -1; dy <= 1 && !ok; dy++) {
+      for (const q of grid.get(`${gx + dx},${gy + dy}`) || []) if (haversine(p.c, q) < tol) { ok = true; break; }
+    }
+    if (ok) hit++;
+  }
+  return pa.length ? hit / pa.length : 0;
+}
+
+/**
+ * Aynı yolun iki kez (gidip geri) kullanıldığı toplam uzunluk (m). Via noktası çıkmaz
+ * bir yola düştüğünde OSRM "git-dön" kolu üretir; bu tür adayları elemek için.
+ */
+function doubledLength(coords, step = 50, tol = 20, minGap = 600) {
+  const pts = resample(coords, step);
+  const cell = 0.0005; // ~50 m
+  const grid = new Map();
+  pts.forEach((p, i) => {
+    const key = `${Math.floor(p.c[0] / cell)},${Math.floor(p.c[1] / cell)}`;
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(i);
+  });
+  let dbl = 0;
+  for (const p of pts) {
+    const gx = Math.floor(p.c[0] / cell), gy = Math.floor(p.c[1] / cell);
+    let found = false;
+    for (let dx = -1; dx <= 1 && !found; dx++) for (let dy = -1; dy <= 1 && !found; dy++) {
+      for (const j of grid.get(`${gx + dx},${gy + dy}`) || []) {
+        if (Math.abs(pts[j].d - p.d) > minGap && haversine(p.c, pts[j].c) < tol) { found = true; break; }
+      }
+    }
+    if (found) dbl += step;
+  }
+  return dbl / 2; // her iki geçiş de sayıldı
+}
+
+return { haversine, bearing, angleDiff, cumulative, resample, offset, simplify, overlapRatio, doubledLength };
+})();
+
+// ---- lib/profile.js ----
+const __m_profile = (() => {
+// Yol yükseklik profili temizleme.
+// DEM (SRTM kökenli, ~30 m) yolun değil arazinin yüksekliğidir: tünelde dağın tepesini,
+// viyadükte vadinin dibini, yarma/dolguda şevi okur. Bu da otoyolda %20-60 "sahte" eğim ve
+// tünel üstünde sahte yüksek rakım (ör. Bolu Dağı tüneli ~1060 m) üretir; kar senaryosunda
+// tünelli modern yol yanlışlıkla en riskli rota olur. OSRM public sunucusu tünel/köprü
+// etiketini vermediği için yapıyı geometri + profil sezgisiyle buluyoruz:
+//   1) 5 noktalı kayan medyan (kısa sıçramaları siler)
+//   2) içinde |eğim| > %12 olan bölümler için, iki uçtaki "çapa" noktaları arasında
+//      - düz hat eğimi <= %8,  - güzergâh kıvrımlılığı (yol/kuş uçuşu) <= 1.3,
+//      - uzunluk <= 20 km (Zigana tüneli 14,5 km + yaklaşım yolları)
+//   koşulunu sağlayan en kısa aralık aranır; bulunursa profil doğrusal enterpole edilir
+//   (tünel/viyadük kabulü). Gerçek dağ yolları kıvrımlı olduğu için bu kontrolden geçmez.
+//      - aralık noktalarının >= %8'i 'imkânsız' (>%12) eğimli (düzgün tepe aşımlarını eler),
+//   3) Son olarak eğim %14 ile sınırlanır (alt/üst zarf); vadi yollarında DEM şev okur.
+// Ürünleşmede bunun yerine OSM tunnel=* / bridge=* etiketleri kullanılmalı.
+const { haversine } = __m_geo;
+const SUSPECT_PCT = 12;
+const MAX_LINE_PCT = 8;
+const MAX_SINUOSITY = 1.2;
+const MAX_VIADUCT_M = 5000; // en uzun köprü/viyadükler (1915 Çanakkale 4,6 km)
+const MIN_SUSPECT_FRAC = 0.08; // aralıktaki >%12 eğimli nokta oranı alt sınırı
+const MIN_EXCESS_M = 12; // iç profil uçların en az bu kadar üstüne/altına taşmalı
+const MAX_SPAN_M = 20_000; // Zigana 14,5 km + yaklaşım
+const MAX_ROAD_PCT = 14; // temizleme sonrası kalan sıçramalar bu eğimle sınırlanır
+
+function median5(a) {
+  return a.map((_, i) => {
+    const w = a.slice(Math.max(0, i - 2), i + 3).sort((x, y) => x - y);
+    return w[w.length >> 1];
+  });
+}
+
+/**
+ * pts: [{c:[lon,lat], d}], eşit adımlı; raw: yükseklikler (m)
+ * Şehir modunda gerçek sokak eğimleri %12'yi aşabildiği için suspectPct/maxRoadPct yükseltilir.
+ * Dönen: { E: temizlenmiş yükseklikler, structures: [{d0,d1,kind:'tünel'|'viyadük', maxDev}] }
+ */
+function cleanProfile(pts, raw, step, { suspectPct = SUSPECT_PCT, maxRoadPct = MAX_ROAD_PCT } = {}) {
+  const n = raw.length;
+  const E = median5(raw);
+  if (n < 5) return { E, structures: [] };
+  const grade = (i) => {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+    return b > a ? ((E[b] - E[a]) / (pts[b].d - pts[a].d)) * 100 : 0;
+  };
+  const maxW = Math.ceil(MAX_SPAN_M / step);
+  // Şüpheli (>%12) noktaların önek toplamı: aday aralıkta yoğunluk şartı için (düzleştirmeden önceki profil)
+  const sus = new Int32Array(n + 1);
+  for (let k = 0; k < n; k++) sus[k + 1] = sus[k] + (k > 0 && k < n - 1 && Math.abs(grade(k)) > suspectPct ? 1 : 0);
+  const structures = [];
+  let i = 1, minA = 0, prev = null;
+  while (i < n - 1) {
+    if (Math.abs(grade(i)) <= suspectPct) { i++; continue; }
+    // şüpheli küme: aralarında <=3 nokta boşluk olan dik noktalar
+    let s = i, e = i;
+    for (let k = i + 1; k < n - 1 && k <= e + 3; k++) if (Math.abs(grade(k)) > suspectPct) e = k;
+    // Kümeyi kapsayan tüm (a,b) çiftleri içinde taşma/gerekli-taşma oranı en yüksek olanı seç.
+    // En kısa aralığı seçmek, ucu DEM sırtına (dağ yamacına) düşürebiliyordu (Zigana).
+    let found = null, bestScore = 1;
+    for (let a = s - 1; a >= Math.max(minA, s - maxW); a--) {
+      if (Math.abs(grade(a)) > MAX_LINE_PCT) continue;
+      let hi = -Infinity, lo = Infinity;
+      for (let k = a + 1; k <= e; k++) { hi = Math.max(hi, E[k]); lo = Math.min(lo, E[k]); }
+      for (let b = e + 1; b < n; b++) {
+        if (b > e + 1) { hi = Math.max(hi, E[b - 1]); lo = Math.min(lo, E[b - 1]); }
+        const span = pts[b].d - pts[a].d;
+        if (span > MAX_SPAN_M) break;
+        if (Math.abs(grade(b)) > MAX_LINE_PCT) continue;
+        if (Math.abs(E[b] - E[a]) / span > MAX_LINE_PCT / 100) continue;
+        // monotonluk ihlali: tünelde iç kısım iki uçtan da yüksek, viyadükte iki uçtan da alçak.
+        // Sadece içbükey/dışbükey bir iniş ya da çıkış (gerçek dağ yolu) bu testi geçemez.
+        const need = Math.max(MIN_EXCESS_M, span * 0.02); // 2 km'de 40 m, 14 km'de 280 m
+        const up = hi - Math.max(E[a], E[b]);
+        const down = span <= MAX_VIADUCT_M ? Math.min(E[a], E[b]) - lo : 0;
+        const score = Math.max(up, down) / need;
+        if (score < bestScore) continue;
+        // Tünel üstündeki dağ/viyadük altındaki vadi DEM'de dik yamaç bırakır; yalnız bir-iki gürültü
+        // sıçraması olan geniş, düzgün bir tepe (gerçek yol aşımı) bu yoğunluk şartını geçemez.
+        if (sus[b] - sus[a + 1] < Math.max(3, MIN_SUSPECT_FRAC * (b - a))) continue;
+        if (span / Math.max(1, haversine(pts[a].c, pts[b].c)) > MAX_SINUOSITY) continue;
+        bestScore = score; found = [a, b];
+      }
+    }
+    if (!found) { i = e + 1; continue; }
+    const [a, b] = found;
+    let up = 0, down = 0;
+    for (let k = a + 1; k < b; k++) {
+      const lin = E[a] + ((E[b] - E[a]) * (pts[k].d - pts[a].d)) / (pts[b].d - pts[a].d);
+      const dev = E[k] - lin;
+      up = Math.max(up, dev); down = Math.min(down, dev);
+      E[k] = lin;
+    }
+    const rec = { a, b, d0: pts[a].d, d1: pts[b].d, kind: up >= -down ? 'tünel' : 'viyadük', maxDev: Math.round(up >= -down ? up : -down) };
+    // Önceki yapıyla örtüşüyorsa birleştir (ör. Zigana: ilk bulunan uç dağ yamacında kalabiliyor)
+    if (prev && a <= prev.b && pts[b].d - prev.d0 <= MAX_SPAN_M * 1.3) {
+      structures.pop();
+      rec.a = Math.min(a, prev.a); rec.d0 = pts[rec.a].d;
+      rec.maxDev = Math.max(rec.maxDev, prev.maxDev);
+      if (prev.kind === 'tünel') rec.kind = 'tünel';
+      for (let k = rec.a + 1; k < b; k++) E[k] = E[rec.a] + ((E[b] - E[rec.a]) * (pts[k].d - pts[rec.a].d)) / (pts[b].d - pts[rec.a].d);
+    }
+    structures.push(rec);
+    prev = rec;
+    i = b + 1;
+    minA = rec.a; // sonraki arama önceki yapının başına kadar geri gidebilir
+  }
+  // Eğim sınırlı alt + üst zarf: kalan tekil sıçrama/çukurları MAX_ROAD_PCT eğimine indirger
+  const g = (maxRoadPct / 100) * step;
+  for (let k = 1; k < n; k++) E[k] = Math.min(E[k], E[k - 1] + g);
+  for (let k = n - 2; k >= 0; k--) E[k] = Math.min(E[k], E[k + 1] + g);
+  for (let k = 1; k < n; k++) E[k] = Math.max(E[k], E[k - 1] - g);
+  for (let k = n - 2; k >= 0; k--) E[k] = Math.max(E[k], E[k + 1] - g);
+  return { E, structures: structures.map(({ a, b, ...r }) => r) };
+}
+
+return { cleanProfile };
+})();
+
+// ---- lib/dem.js ----
+const __m_dem = (() => {
+// DEM çekirdeği (Node + tarayıcı): AWS Open Data "Terrain Tiles" (Terrarium PNG, SRTM/GMTED kökenli)
+// karolarından çift doğrusal (bilinear) yükseklik okur. Karo yükleyici ortama göre verilir:
+// Node: lib/dem-node.js (disk önbelleği + node:zlib PNG çözücü), tarayıcı: lib/dem-web.js (canvas).
+// Neden: Open-Meteo yükseklik API'si koordinat başına 1 kota birimi harcar (600/dk, 10.000/gün);
+// bir planlama 3.000+ nokta isteyebiliyordu. Karolar bir kez indirilir, sonrası ücretsiz.
+const DEM_TILE_URL = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+
+/** Terrarium RGB(A) piksellerini metreye çevirir */
+function terrariumToMeters(px, bpp, count) {
+  const out = new Float32Array(count);
+  for (let i = 0; i < count; i++) out[i] = px[i * bpp] * 256 + px[i * bpp + 1] + px[i * bpp + 2] / 256 - 32768;
+  return out;
+}
+
+/**
+ * loadTile(z, x, y) -> Promise<Float32Array(256*256)> alan bir yükleyiciyle demElevations üretir.
+ * Bellek önbelleği (en fazla memMax karo) burada tutulur.
+ */
+function createDem(loadTile, { zoom = 12, memMax = 400 } = {}) {
+  const Z = zoom;
+  const mem = new Map();
+  const getTile = (x, y) => {
+    const key = `${Z}/${x}/${y}`;
+    if (mem.has(key)) return mem.get(key);
+    const p = loadTile(Z, x, y);
+    p.catch(() => mem.delete(key));
+    mem.set(key, p);
+    if (mem.size > memMax) mem.delete(mem.keys().next().value);
+    return p;
+  };
+  function tileXY(lon, lat) {
+    const n = 2 ** Z;
+    const x = ((lon + 180) / 360) * n;
+    const s = Math.sin((lat * Math.PI) / 180);
+    const y = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n;
+    return [x, y];
+  }
+
+  /** points: [[lon,lat],...] -> metre. Karolar en fazla `concurrency` paralel indirilir. */
+  async function demElevations(points, concurrency = 6) {
+    const fx = points.map(([lon, lat]) => tileXY(lon, lat).map((v) => v * 256 - 0.5));
+    const need = new Set();
+    for (const [px, py] of fx) for (const dx of [0, 1]) for (const dy of [0, 1]) need.add(`${Math.floor((Math.floor(px) + dx) / 256)}/${Math.floor((Math.floor(py) + dy) / 256)}`);
+    const keys = [...need];
+    const tiles = new Map();
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(concurrency, keys.length) }, async () => {
+      while (i < keys.length) { const k = keys[i++]; const [x, y] = k.split('/').map(Number); tiles.set(k, await getTile(x, y)); }
+    }));
+    const at = (gx, gy) => {
+      const t = tiles.get(`${Math.floor(gx / 256)}/${Math.floor(gy / 256)}`);
+      return t[(gy & 255) * 256 + (gx & 255)];
+    };
+    return fx.map(([px, py]) => {
+      const x0 = Math.floor(px), y0 = Math.floor(py), tx = px - x0, ty = py - y0;
+      const v = at(x0, y0) * (1 - tx) * (1 - ty) + at(x0 + 1, y0) * tx * (1 - ty) + at(x0, y0 + 1) * (1 - tx) * ty + at(x0 + 1, y0 + 1) * tx * ty;
+      return Math.round(v * 10) / 10;
+    });
+  }
+  return demElevations;
+}
+
+return { DEM_TILE_URL, terrariumToMeters, createDem };
+})();
+
+// ---- lib/dem-web.js ----
+const __m_dem_web = (() => {
+// Tarayıcı DEM karo yükleyici: PNG'yi createImageBitmap + canvas ile çözer (S3 CORS: *)
+const { createDem, DEM_TILE_URL, terrariumToMeters } = __m_dem;
+async function loadTile(Z, x, y) {
+  let err;
+  for (let k = 0; k < 3; k++) {
+    try {
+      const res = await fetch(DEM_TILE_URL(Z, x, y), { mode: 'cors' });
+      if (!res.ok) throw new Error(`DEM karo ${res.status}`);
+      const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+      const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(256, 256) : Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
+      const ctx = cv.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
+      ctx.drawImage(bmp, 0, 0);
+      return terrariumToMeters(ctx.getImageData(0, 0, 256, 256).data, 4, 256 * 256);
+    } catch (e) { err = e; await new Promise((r) => setTimeout(r, 400 * (k + 1))); }
+  }
+  throw err;
+}
+
+const demElevations = createDem(loadTile, { zoom: 12, memMax: 150 });
+
+return { demElevations };
+})();
+
+// ---- lib/providers.js ----
+const __m_providers = (() => {
+// Dış servisler: adres arama (Nominatim), rota (OSRM), yükseklik (yerel DEM karoları, yedek: Open-Meteo)
+// ve hava (Open-Meteo). Not: OSRM ve Nominatim'in halka açık sunucuları yalnızca prototip içindir.
+// Ürünleşirken kendi GraphHopper/Valhalla sunucumuz ve ticari geocoder kullanılmalı.
+// Bu modül hem Node'da (server.js) hem tarayıcıda (web/index.html) çalışır; DEM kaynağı dışarıdan verilir.
+
+const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
+// Kimlik bilgisi içermeyen, uygulamayı tanıtan genel UA (Nominatim politikası UA ister).
+// Tarayıcı UA'yı kendisi gönderir; özel başlık CORS ön-isteğine yol açacağı için orada eklenmez.
+const UA = 'havarota-prototype/0.1 (+route-risk research prototype)';
+const HEADERS = IS_NODE ? { 'User-Agent': UA } : {};
+let demSource = null;
+/** Yükseklik kaynağını ayarla (Node: dem-node.js, tarayıcı: dem-web.js) */
+function setDemSource(fn) { demSource = fn; }
+const CACHE_MAX = 2000;
+const cache = new Map();
+
+// Host başına asgari istek aralığı (ms). Nominatim: en fazla 1 istek/sn (kullanım politikası).
+// router.project-osrm.org demo sunucusu da yoğun kullanım istemiyor; 1 istek/sn ile sınırlıyoruz.
+const MIN_GAP = { 'nominatim.openstreetmap.org': 1100, 'router.project-osrm.org': 1000 };
+const nextSlot = new Map();
+async function throttle(host) {
+  const gap = MIN_GAP[host];
+  if (!gap) return;
+  const now = Date.now();
+  const at = Math.max(now, nextSlot.get(host) || 0);
+  nextSlot.set(host, at + gap);
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
+
+class HttpError extends Error {
+  constructor(msg, status) { super(msg); this.status = status; }
+}
+
+async function getJSON(url, { ttl = 10 * 60_000 } = {}) {
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.t < ttl) return hit.v;
+  const host = new URL(url).host;
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await throttle(host);
+      const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(25_000) });
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        const err = new HttpError(`${host} ${res.status} ${res.statusText} ${body.slice(0, 160)}`.trim(), res.status);
+        // 4xx (429 hariç) kalıcıdır: tekrar deneme
+        if (res.status >= 400 && res.status < 500 && res.status !== 429) { err.permanent = true; err.body = body; }
+        throw err;
+      }
+      const v = await res.json();
+      cache.set(url, { t: Date.now(), v });
+      if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+      return v;
+    } catch (e) {
+      lastErr = e;
+      if (e.permanent) break;
+      await new Promise((r) => setTimeout(r, (e.status === 429 ? 3000 : 600) * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
+/** Sınırlı eşzamanlılıkla map */
+async function pmap(items, fn, concurrency = 4) {
+  const out = new Array(items.length);
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (i < items.length) {
+        const k = i++;
+        out[k] = await fn(items[k], k);
+      }
+    })
+  );
+  return out;
+}
+
+/**
+ * Adres arama. near=[lon,lat] verilirse ±0,35° kutuda sonuçlar öne alınır (sınırlamadan; ör. "Dikmen" → Ankara).
+ * "39.91,32.85" veya "Bulunduğum yer (39.91, 32.85)" gibi koordinat girdileri doğrudan kabul edilir.
+ */
+async function geocode(q, { near } = {}) {
+  const m = q.trim().match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\)?\s*$/) || q.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (m) {
+    const lat = Number(m[1]), lon = Number(m[2]);
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) throw new HttpError(`Geçersiz koordinat: ${q}`, 400);
+    const label = q.replace(/\(?\s*-?\d{1,2}\.\d+\s*,\s*-?\d{1,3}\.\d+\)?\s*$/, '').trim() || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+    return { name: label, short: label, c: [lon, lat] }; // "lat,lon"
+  }
+  let base = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=tr&q=${encodeURIComponent(q.trim())}`;
+  if (near) base += `&viewbox=${(near[0] - 0.35).toFixed(3)},${(near[1] + 0.35).toFixed(3)},${(near[0] + 0.35).toFixed(3)},${(near[1] - 0.35).toFixed(3)}`;
+  // Önce Türkiye içinde ara, bulunamazsa genel ara
+  let r = await getJSON(base + '&countrycodes=tr', { ttl: 24 * 3600_000 });
+  if (!r.length) r = await getJSON(base, { ttl: 24 * 3600_000 });
+  if (!r.length) throw new HttpError(`Adres bulunamadı: ${q}`, 404);
+  // "Düzce", "Gümüşhane" gibi aramalarda ilk sonuç çoğu zaman il sınırı (boundary) olur ve
+  // koordinatı ilin geometrik merkezidir (dağda bir nokta). Yerleşim (place) sonucu varsa onu seç.
+  const PLACE = ['city', 'town', 'village', 'suburb', 'municipality', 'hamlet', 'neighbourhood', 'quarter'];
+  const wide = (x) => ['province', 'state', 'region', 'country', 'county'].includes(x.addresstype);
+  const pick = wide(r[0]) ? r.find((x) => PLACE.includes(x.addresstype)) || r[0] : r[0];
+  return { name: pick.display_name, short: pick.name || q, c: [Number(pick.lon), Number(pick.lat)] };
+}
+
+/** Türkiye yol numaralandırmasından sınıf: O-4 otoyol, D100 devlet yolu, 33-53 il yolu; şehirde ada göre bulvar/cadde/sokak */
+function roadClass(ref = '', name = '') {
+  const r = (ref || '').split(';')[0].trim().toUpperCase();
+  if (/^O-?\s?\d/.test(r) || /otoyolu?\b/i.test(name)) return 'otoyol';
+  if (/^D-?\s?\d/.test(r)) return 'devlet';
+  if (/^\d{2}-\d{2}/.test(r)) return 'il';
+  // Şehir içi: belediyeler önce bulvar/ana caddeleri tuzlar ve kürer, sokaklar çoğu zaman sona kalır
+  if (/bulvar/i.test(name)) return 'bulvar';
+  if (/cadde|yolu\b/i.test(name)) return 'cadde';
+  if (/soka[kğ]/i.test(name)) return 'sokak';
+  return 'diğer';
+}
+
+/** OSRM rota(ları). points: [[lon,lat],...] */
+async function osrmRoute(points, { alternatives = false } = {}) {
+  const coords = points.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(';');
+  const url =
+    `https://router.project-osrm.org/route/v1/driving/${coords}` +
+    `?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? 3 : 'false'}`;
+  let r;
+  try {
+    r = await getJSON(url);
+  } catch (e) {
+    if (e.permanent) { // OSRM 400 = NoRoute/NoSegment vb.
+      let code = '';
+      try { code = JSON.parse(e.body).code; } catch {}
+      throw new HttpError(`Rota bulunamadı (${code || e.status})`, 422);
+    }
+    throw e;
+  }
+  if (r.code !== 'Ok') throw new HttpError(`Rota bulunamadı (${r.code})`, 422);
+  return r.routes.map((rt) => ({
+    distance: rt.distance,
+    duration: rt.duration,
+    coords: rt.geometry.coordinates,
+    snap: (r.waypoints || []).map((w) => w.distance),
+    // yol sınıfı aralıkları [d0, d1, sınıf, ad]: KGM kış bakım önceliği otoyol > devlet > il yolu
+    classes: (() => {
+      const out = [];
+      let d = 0;
+      for (const l of rt.legs) for (const st of l.steps) {
+        out.push([d, d + st.distance, roadClass(st.ref, st.name), st.name || (st.ref || '').split(';')[0] || '']);
+        d += st.distance;
+      }
+      return out;
+    })(),
+    maneuvers: rt.legs.flatMap((l) => l.steps.map((s) => ({ c: s.maneuver.location, type: s.maneuver.type, modifier: s.maneuver.modifier, name: s.name }))),
+    // tüm kavşaklar (ışık/kavşakta durup kalkma noktası adayları); manevra olanlar ayrıca işaretli
+    intersections: rt.legs.flatMap((l) => l.steps.flatMap((s) => s.intersections.map((it, k) => ({
+      c: it.location, name: s.name || s.ref || '', turn: k === 0 && !['depart', 'arrive', 'new name', 'continue'].includes(s.maneuver.type) && !/straight/.test(s.maneuver.modifier || ''),
+      n: (it.bearings || []).length,
+    })))),
+    // en uzun adımlara göre sıralı başlıca yollar (ör. O-4, D100)
+    roads: (() => {
+      const len = new Map();
+      for (const l of rt.legs) for (const s of l.steps) {
+        const k = s.ref ? s.ref.split(';')[0].trim() : s.name;
+        if (k) len.set(k, (len.get(k) || 0) + s.distance);
+      }
+      return [...len].filter(([, d]) => d > 3000).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k]) => k);
+    })(),
+  }));
+}
+
+/** Yükseklikler (m). Önce yerel DEM karoları; olmazsa Open-Meteo (koordinat başına kota harcar). */
+async function elevations(points) {
+  try {
+    if (demSource) return await demSource(points);
+  } catch (e) {
+    console.warn('DEM karoları alınamadı, Open-Meteo yüksekliğe düşülüyor:', e.message);
+  }
+  const batches = [];
+  for (let i = 0; i < points.length; i += 100) batches.push(points.slice(i, i + 100));
+  const res = await pmap(
+    batches,
+    (b) =>
+      getJSON(
+        `https://api.open-meteo.com/v1/elevation?latitude=${b.map((p) => p[1].toFixed(5)).join(',')}` +
+          `&longitude=${b.map((p) => p[0].toFixed(5)).join(',')}`,
+        { ttl: 30 * 24 * 3600_000 }
+      ),
+    1
+  );
+  return res.flatMap((r) => r.elevation);
+}
+
+// <= 10 değişken: Open-Meteo konum başına 1 kota birimi sayar
+const HOURLY = 'temperature_2m,precipitation,rain,snowfall,weather_code,wind_gusts_10m,visibility,dew_point_2m,snow_depth';
+const GRID = 0.1; // ~10 km: model çözünürlüğü (ICON/ECMWF 7-11 km) zaten bu düzeyde
+const FC_TTL = 30 * 60_000;
+const fcCache = new Map(); // "lat,lon" -> {t, p: Promise<{elevation, hourly}>}
+
+/**
+ * Open-Meteo saatlik tahmin, çok noktalı. Noktalar 0,1° ızgaraya oturtulur ve rotalar arasında
+ * paylaşılır (Open-Meteo konum başına 1 kota birimi sayar: 600/dk, 10.000/gün ücretsiz).
+ * Her nokta için { elevation (tahminin ölçeklendiği yükseklik), hourly:{time[],...} } döner.
+ */
+async function forecasts(points) {
+  const keyOf = (p) => `${(Math.round(p[1] / GRID) * GRID).toFixed(2)},${(Math.round(p[0] / GRID) * GRID).toFixed(2)}`;
+  const keys = points.map(keyOf);
+  const now = Date.now();
+  if (fcCache.size > 5000) for (const [k, v] of fcCache) if (now - v.t >= FC_TTL) fcCache.delete(k);
+  const missing = [...new Set(keys)].filter((k) => !(fcCache.get(k) && now - fcCache.get(k).t < FC_TTL));
+  for (let i = 0; i < missing.length; i += 50) {
+    const batch = missing.slice(i, i + 50);
+    const req = getJSON(
+      `https://api.open-meteo.com/v1/forecast?latitude=${batch.map((k) => k.split(',')[0]).join(',')}` +
+        `&longitude=${batch.map((k) => k.split(',')[1]).join(',')}` +
+        `&hourly=${HOURLY}&timezone=GMT&past_days=2&forecast_days=7`,
+      { ttl: FC_TTL }
+    ).then((r) => (Array.isArray(r) ? r : [r]));
+    batch.forEach((k, j) => {
+      const p = req.then((arr) => ({ elevation: arr[j].elevation, hourly: arr[j].hourly }));
+      p.catch(() => fcCache.delete(k));
+      fcCache.set(k, { t: now, p });
+    });
+  }
+  return Promise.all(keys.map((k) => fcCache.get(k).p));
+}
+
+return { setDemSource, HttpError, pmap, geocode, roadClass, osrmRoute, elevations, forecasts };
+})();
+
+// ---- lib/risk.js ----
+const __m_risk = (() => {
+// Risk motoru: rota boyunca arazi (eğim, viraj, rakım, yokuşta kavşak) x hava (varış saatindeki tahmin)
+// İki mod: 'yol' (şehirlerarası: 100 m profil, 2 km parça) ve 'sehir' (şehir içi: 40 m profil, 300 m parça,
+// kısa dik rampalar, dik eğimdeki kavşak/dönüşler = yokuşta durup kalkma riski). Node + tarayıcıda çalışır.
+const { resample, bearing, angleDiff, haversine } = __m_geo;
+const { elevations, forecasts } = __m_providers;
+const { cleanProfile } = __m_profile;
+/** Mod parametreleri */
+const MODES = {
+  yol: { label: 'Şehirlerarası', chunk: 2000, step: 100, maxPts: 4000, gradeHalf: 200, steep: 6, verySteep: 9, wStep: 10_000, suspectPct: 12, maxRoadPct: 14 },
+  // Şehir: SRTM 30 m DEM'in çözünürlüğüne yakın 40 m adım; ±80 m eğim tabanı; gerçek sokak eğimi %15-20'yi bulabildiği
+  // için tünel/viyadük şüphe eşiği ve eğim zarfı yükseltildi.
+  sehir: { label: 'Şehir içi', chunk: 300, step: 40, maxPts: 1500, gradeHalf: 80, steep: 8, verySteep: 12, wStep: 3000, suspectPct: 20, maxRoadPct: 22 },
+};
+const CITY_MAX_KM = 40; // en hızlı rota bundan kısaysa şehir modu
+const STEEP_PCT = MODES.yol.steep;
+const HILL_JUNCTION_PCT = 7; // bu eğimin üzerindeki kavşak = yokuşta dur-kalk
+const CURVE_STEP = 25; // viraj analizi örnekleme adımı (m)
+const CURVE_WIN = 6; // 6 x 25 m = 150 m pencere
+const SHARP_DEG = 60; // 150 m içinde >= 60° yön değişimi: keskin viraj
+const HAIRPIN_DEG = 120; // >= 120°: firkete
+const LAPSE = 0.0065; // °C / m
+const SCENARIO_REF_ELEV = 800; // senaryo sıcaklıkları bu rakım için tanımlı
+// Yol sınıfı çarpanı: bölünmüş, geniş, öncelikli kürenen/tuzlanan yol daha güvenli
+const ROAD_MULT = { otoyol: 0.6, devlet: 1, il: 1.4, bulvar: 0.8, cadde: 1, sokak: 1.4, 'diğer': 1.2 };
+
+// Kavşak dönüşlerini viraj sanmamak için bu manevra tiplerinin yakınını atla
+const JUNCTION_TYPES = new Set(['turn', 'end of road', 'fork', 'roundabout', 'rotary', 'exit roundabout', 'exit rotary', 'merge', 'on ramp', 'off ramp', 'depart', 'arrive', 'roundabout turn']);
+
+/**
+ * Hava tipi başına katsayılar (şiddet 1 iken): base (km başına), steep (dik km başına; up/down yön çarpanı),
+ * curve (keskin viraj başına), hairpin (firkete başına), high (yüksek rakım km başına; 800 m'den
+ * itibaren doğrusal artar, 1500 m'de 1, 2000 m+ 1.7 ile sınırlı), junction (dik eğimdeki kavşak başına,
+ * eğim katsayısıyla; dönüş yapılan kavşak x1,5)
+ * Kar: yokuş yukarı tutunma (kalkış) daha zor -> up 1.2; buz: yokuş aşağı fren mesafesi -> down 1.3.
+ */
+const COEF = {
+  snow: { base: 0.3, steep: 4, up: 1.2, down: 0.8, curve: 0.4, hairpin: 1.5, high: 1, junction: 1.0 },
+  ice: { base: 0.3, steep: 3, up: 0.8, down: 1.3, curve: 0.5, hairpin: 1.5, high: 0.5, junction: 1.2 },
+  rain: { base: 0.2, steep: 0.5, up: 1, down: 1, curve: 0.6, hairpin: 1.5, high: 0, junction: 0.1 },
+  hail: { base: 0.6, steep: 0, up: 1, down: 1, curve: 0.2, hairpin: 0.5, high: 0, junction: 0 },
+  wind: { base: 0.2, steep: 0, up: 1, down: 1, curve: 0, hairpin: 0, high: 1, junction: 0 },
+  fog: { base: 0.3, steep: 0, up: 1, down: 1, curve: 0.6, hairpin: 1, high: 0, junction: 0 },
+};
+
+/**
+ * Test/demonstrasyon için hava senaryoları (gerçek tahmin yerine). Sıcaklıklar 800 m için.
+ * precip48: son 48 saatte toplam yağış (mm su eşdeğeri), snow_depth: m.
+ */
+const SCENARIOS = {
+  kar: { label: 'Yoğun kar', temperature_2m: -3, precipitation: 2, rain: 0, snowfall: 2, weather_code: 75, wind_gusts_10m: 25, visibility: 1500, dew_point_2m: -4, snow_depth: 0.1, precip48: 8 },
+  tipi: { label: 'Tipi', temperature_2m: -6, precipitation: 2, rain: 0, snowfall: 2.5, weather_code: 75, wind_gusts_10m: 75, visibility: 300, dew_point_2m: -7, snow_depth: 0.15, precip48: 10 },
+  ayaz: { label: 'Ankara ayazı / gizli buz (−10 °C, dün gece kar, şimdi açık)', temperature_2m: -10, precipitation: 0, rain: 0, snowfall: 0, weather_code: 0, wind_gusts_10m: 12, visibility: 10000, dew_point_2m: -11, snow_depth: 0.02, precip48: 4 },
+  saganak: { label: 'Sağanak', temperature_2m: 12, precipitation: 12, rain: 12, snowfall: 0, weather_code: 65, wind_gusts_10m: 40, visibility: 2000 },
+  buzlanma: { label: 'Buzlanma / dondurucu yağmur', temperature_2m: -1, precipitation: 1, rain: 1, snowfall: 0, weather_code: 67, wind_gusts_10m: 15, visibility: 4000, precip48: 3 },
+  dolu: { label: 'Dolulu fırtına', temperature_2m: 15, precipitation: 15, rain: 15, snowfall: 0, weather_code: 99, wind_gusts_10m: 65, visibility: 2000 },
+};
+
+const SNOW_CODES = new Set([71, 73, 75, 77, 85, 86]);
+
+/** Tek bir saatlik hava kaydından tehlike şiddetleri (0..~4.5). elevAdjC: rakım düzeltmesi (°C) */
+function hazards(w, elevAdjC = 0) {
+  if (!w) return {};
+  const t = (w.temperature_2m ?? 10) + elevAdjC;
+  let code = w.weather_code ?? 0;
+  const precip = w.precipitation ?? 0;
+  const gust = w.wind_gusts_10m ?? 0;
+  // Faz düzeltmesi: rakımla soğuyan yerde yağmur kara, ısınan yerde kar yağmura döner
+  let snowCm = w.snowfall ?? 0;
+  let rainMm = w.rain ?? 0;
+  if (t <= 0.5 && rainMm > 0 && ![66, 67].includes(code)) { snowCm += rainMm * 0.7; rainMm = 0; }
+  if (t >= 1 && snowCm > 0) {
+    const f = Math.min(1, (t - 1) / 2); // 1 °C'de tamamen kar, 3 °C'de tamamen yağmur (sulu kar arası)
+    rainMm += (snowCm / 0.7) * f;
+    snowCm *= 1 - f;
+    if (f >= 1 && SNOW_CODES.has(code)) code = 63;
+  }
+
+  const h = {};
+  let snow = Math.min(3, snowCm / 0.5);
+  if (SNOW_CODES.has(code) && snowCm > 0) snow = Math.max(snow, code === 75 || code === 86 ? 2 : 1);
+  if (snow > 0.05) h.snow = snow * (gust >= 50 ? 1.5 : 1); // tipi çarpanı
+
+  // Buz: yağan dondurucu yağış > yakın zamanda ıslanmış/karlanmış zeminin donması (gizli buz)
+  // > kırağı (çiy noktası ≈ sıcaklık) > kuru soğuk. Kurallardan en yükseği alınır.
+  const recentWet = (w.precip48 ?? 0) >= 0.5 || (w.snow_depth ?? 0) >= 0.01;
+  const dew = w.dew_point_2m != null ? w.dew_point_2m + elevAdjC : null;
+  const frost = dew != null && t - dew <= 1.5;
+  let ice = 0;
+  if ([56, 57, 66, 67].includes(code) && t <= 1.5) ice = 2.5;
+  if (t <= 2 && t >= -8 && precip > 0.1) ice = Math.max(ice, 1.5);
+  if (t <= 0 && recentWet) ice = Math.max(ice, 2.0);
+  if (t <= 0 && frost) ice = Math.max(ice, 1.2);
+  if (t <= 0) ice = Math.max(ice, 0.5);
+  if (t > 0 && t <= 2 && recentWet) ice = Math.max(ice, 0.7); // gece donma ihtimali
+  if (ice) h.ice = ice;
+
+  const rain = rainMm >= 8 ? 2 : rainMm >= 3 ? 1 : rainMm >= 1 ? 0.4 : 0;
+  if (rain) h.rain = rain;
+  const hail = code === 96 || code === 99 ? 2 : code === 95 ? 0.6 : 0;
+  if (hail) h.hail = hail;
+  const wind = gust >= 70 ? 1.5 : gust >= 50 ? 0.7 : 0;
+  if (wind) h.wind = wind;
+  const vis = w.visibility ?? 50_000;
+  const fog = vis < 200 ? 1.2 : vis < 1000 ? 0.5 : 0;
+  if (fog) h.fog = fog;
+  return h;
+}
+
+function hourKey(ms) {
+  return new Date(Math.floor(ms / 3600_000) * 3600_000).toISOString().slice(0, 13) + ':00';
+}
+
+/** Rakım katsayısı: 800 m altı 0, 1500 m'de 1, en fazla 1.7 (2000 m) */
+const highFactor = (elev) => Math.max(0, Math.min(1.7, (elev - 800) / 700));
+/** Kavşak eğim katsayısı: %7'de 0.4, %10'da 1, %12'de 1.4, en fazla 2 */
+const junctionFactor = (g) => Math.max(0, Math.min(2, (Math.abs(g) - 5) / 5));
+const fmtKm = (m) => (m / 1000).toFixed(1).replace('.', ',');
+
+/** Basit ızgara indeksi: noktaya en yakın örnek noktayı bul (rota üzerindeki mesafeyi verir) */
+function nearestIndex(samples) {
+  const cell = 0.001;
+  const grid = new Map();
+  samples.forEach((p, i) => {
+    const k = `${Math.floor(p.c[0] / cell)},${Math.floor(p.c[1] / cell)}`;
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push(i);
+  });
+  return (c) => {
+    const gx = Math.floor(c[0] / cell), gy = Math.floor(c[1] / cell);
+    let best = -1, bd = Infinity;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const i of grid.get(`${gx + dx},${gy + dy}`) || []) {
+        const d = haversine(c, samples[i].c);
+        if (d < bd) { bd = d; best = i; }
+      }
+    }
+    return bd < 60 ? best : -1;
+  };
+}
+
+/** Arazi analizi: DEM profili (tünel/viyadük temizlenmiş), eğim, virajlar, rampalar, yokuşta kavşaklar */
+async function terrainOf(route, P) {
+  const { coords, distance, maneuvers } = route;
+  // 1) Yükseklik profili: yerel DEM; tünel/viyadük sezgisiyle temizlenir
+  const step = Math.max(P.step, distance / P.maxPts);
+  const ep = resample(coords, step);
+  const raw = await elevations(ep.map((p) => p.c));
+  const { E, structures } = cleanProfile(ep, raw, step, P);
+  const k = Math.max(1, Math.round(P.gradeHalf / step));
+  // İşaretli eğim: + yokuş yukarı, - yokuş aşağı (seyir yönünde)
+  const grade = E.map((_, i) => {
+    const a = Math.max(0, i - k), b = Math.min(E.length - 1, i + k);
+    const dd = ep[b].d - ep[a].d;
+    return dd > 0 ? ((E[b] - E[a]) / dd) * 100 : 0;
+  });
+  const gradeAt = (d) => grade[Math.max(0, Math.min(grade.length - 1, Math.round(d / step)))];
+  const nameAt = (d) => (route.classes || []).find((c) => d >= c[0] && d < c[1])?.[3] || '';
+
+  // 2) Virajlar: 25 m adımla yön değişimi, kavşak manevraları hariç
+  const cp = resample(coords, CURVE_STEP);
+  const hd = cp.slice(0, -1).map((p, i) => bearing(p.c, cp[i + 1].c));
+  const junctions = maneuvers.filter((m) => JUNCTION_TYPES.has(m.type)).map((m) => m.c);
+  const curves = [];
+  for (let i = 0; i + CURVE_WIN < hd.length; i++) {
+    const ch = angleDiff(hd[i], hd[i + CURVE_WIN]);
+    if (ch < SHARP_DEG) continue;
+    const mid = cp[i + CURVE_WIN / 2];
+    if (junctions.some((j) => Math.abs(j[1] - mid.c[1]) < 0.002 && haversine(j, mid.c) < 90)) continue;
+    curves.push({ d: mid.d, c: mid.c, deg: Math.round(ch), hairpin: ch >= HAIRPIN_DEG });
+    i += CURVE_WIN; // aynı virajı iki kez sayma
+  }
+
+  // 3) Kısa dik rampalar: aynı yönde |eğim| >= steep olan ardışık kesimler (>= 2 örnek)
+  const ramps = [];
+  for (let i = 0; i < grade.length; ) {
+    const g = grade[i];
+    if (Math.abs(g) < P.steep) { i++; continue; }
+    const dir = Math.sign(g);
+    let j = i, mx = Math.abs(g);
+    while (j + 1 < grade.length && Math.sign(grade[j + 1]) === dir && Math.abs(grade[j + 1]) >= P.steep) { j++; mx = Math.max(mx, Math.abs(grade[j])); }
+    const len = (j - i + 1) * step;
+    if (j > i) ramps.push({ d0: ep[i].d, d1: ep[j].d, len: Math.round(len), max: +mx.toFixed(1), dir: dir > 0 ? 'yokuş' : 'iniş', very: mx >= P.verySteep, name: nameAt(ep[i].d) });
+    i = j + 1;
+  }
+
+  // 4) Yokuşta kavşaklar: OSRM kavşak noktaları, eğim >= %7 (şehirde dur-kalk; ışık/kavşak ayrımı yok)
+  const hillJunctions = [];
+  const near = nearestIndex(cp);
+  for (const it of route.intersections || []) {
+    const idx = near(it.c);
+    if (idx < 0) continue;
+    const d = cp[idx].d;
+    if (d < 60 || d > distance - 60) continue; // çıkış/varış noktası değil
+    const g = gradeAt(d);
+    if (Math.abs(g) < HILL_JUNCTION_PCT) continue;
+    if (hillJunctions.some((h) => Math.abs(h.d - d) < 40)) continue;
+    hillJunctions.push({ d, c: it.c, grade: +g.toFixed(1), name: it.name || nameAt(d), turn: !!it.turn });
+  }
+
+  return { step, ep, E, structures, grade, curves, ramps, hillJunctions };
+}
+
+/** Bir tahmin kaydından son 48 saat yağışını ve ETA saatindeki değerleri çıkar */
+function wxAt(f, kk) {
+  const o = Object.fromEntries(Object.keys(f).filter((x) => x !== 'time').map((x) => [x, f[x][kk]]));
+  let p48 = 0;
+  for (let j = Math.max(0, kk - 48); j < kk; j++) p48 += f.precipitation?.[j] ?? 0;
+  o.precip48 = +p48.toFixed(1);
+  return o;
+}
+
+/** Rota analizi: arazi profili + hava + risk. mode: 'yol' | 'sehir' */
+async function analyzeRoute(route, { departure = Date.now(), scenario = 'live', mode = 'yol' } = {}) {
+  const { coords, distance, duration } = route;
+  const P = MODES[mode] || MODES.yol;
+
+  // Arazi (profil + viraj) hava/kalkıştan bağımsızdır: rota nesnesinde önbelleklenir
+  route._terrain ??= {};
+  route._terrain[mode] ??= terrainOf(route, P);
+  const { step, ep, E, structures, grade, curves, ramps, hillJunctions } = await route._terrain[mode];
+
+  // Hava: şehirlerarası ~10 km, şehirde ~3 km'de bir nokta; o noktaya varış saatindeki tahmin
+  const wStep = Math.max(P.wStep, distance / 45);
+  const wp = resample(coords, wStep);
+  const etaAt = (d) => departure + (duration * 1000 * d) / Math.max(1, distance);
+  let wx, wxElev;
+  let missingWx = 0;
+  if (scenario !== 'live' && SCENARIOS[scenario]) {
+    wx = wp.map(() => SCENARIOS[scenario]);
+    wxElev = wp.map(() => SCENARIO_REF_ELEV);
+  } else {
+    const fc = await forecasts(wp.map((p) => p.c));
+    wxElev = fc.map((f) => f?.elevation ?? null);
+    wx = wp.map((p, i) => {
+      const f = fc[i]?.hourly;
+      const kk = f ? f.time.indexOf(hourKey(etaAt(p.d))) : -1;
+      if (kk < 0) { missingWx++; return null; }
+      return wxAt(f, kk);
+    });
+  }
+  const tunnels = structures.filter((s) => s.kind === 'tünel');
+  const bigTunnels = tunnels.filter((s) => s.maxDev >= 40).length;
+
+  // Parçalara böl ve risk hesapla
+  const chunks = [];
+  for (let d0 = 0; d0 < distance; d0 += P.chunk) {
+    const d1 = Math.min(distance, d0 + P.chunk);
+    const lenKm = Math.max(0.001, (d1 - d0) / 1000);
+    let upKm = 0, downKm = 0, maxGrade = 0, maxElev = -Infinity, highKm = 0;
+    for (let i = Math.floor(d0 / step); i < ep.length && ep[i].d < d1; i++) {
+      if (ep[i].d < d0) continue;
+      const g = Math.abs(grade[i]);
+      maxGrade = Math.max(maxGrade, g);
+      maxElev = Math.max(maxElev, E[i]);
+      highKm += (step / 1000) * highFactor(E[i]);
+      if (g >= P.steep) {
+        const w = (step / 1000) * (g >= P.verySteep ? 2 : 1);
+        if (grade[i] > 0) upKm += w; else downKm += w;
+      }
+    }
+    if (maxElev === -Infinity) maxElev = E[Math.min(E.length - 1, Math.round(d0 / step))] ?? 0;
+    const cap = Math.min(1, (lenKm * 2) / Math.max(1e-9, upKm + downKm));
+    upKm *= cap; downKm *= cap;
+    highKm = Math.min(highKm, lenKm * 1.7);
+    const cs = curves.filter((c) => c.d >= d0 && c.d < d1);
+    const nCurves = cs.filter((c) => !c.hairpin).length;
+    const nHairpins = cs.filter((c) => c.hairpin).length;
+    const hj = hillJunctions.filter((h) => h.d >= d0 && h.d < d1);
+    const jScore = hj.reduce((a, h) => a + junctionFactor(h.grade) * (h.turn ? 1.5 : 1), 0);
+    // Tünel içindeki kısım kar/yağış/rüzgâra kapalı: maruziyet oranı
+    const tunnelKm = tunnels.reduce((a, t) => a + Math.max(0, Math.min(d1, t.d1) - Math.max(d0, t.d0)), 0) / 1000;
+    const exposure = Math.max(0, 1 - tunnelKm / lenKm);
+    // Parçadaki baskın yol sınıfı
+    const clsLen = {};
+    for (const [a0, a1, cls] of route.classes || []) {
+      const ov = Math.min(d1, a1) - Math.max(d0, a0);
+      if (ov > 0) clsLen[cls] = (clsLen[cls] || 0) + ov;
+    }
+    const roadCls = Object.entries(clsLen).sort((x, y) => y[1] - x[1])[0]?.[0] || 'diğer';
+    const mult = exposure * ROAD_MULT[roadCls];
+
+    const wi = Math.min(wx.length - 1, Math.round((d0 + d1) / 2 / wStep));
+    const w = wx[wi];
+    const adj = wxElev[wi] != null ? -LAPSE * (maxElev - wxElev[wi]) : 0;
+    const hz = hazards(w, adj);
+    let risk = 0;
+    const parts = {};
+    for (const [key, sev] of Object.entries(hz)) {
+      const c = COEF[key];
+      const r = mult * sev * (c.base * lenKm + c.steep * (c.up * upKm + c.down * downKm) + c.curve * nCurves + c.hairpin * nHairpins + c.high * highKm + c.junction * jScore);
+      parts[key] = r;
+      risk += r;
+    }
+    chunks.push({
+      d0, d1, lenKm, steepKm: upKm + downKm, maxGrade, maxElev, nCurves, nHairpins, nJunctions: hj.length, risk, parts, hz, tunnelKm, roadCls,
+      eta: etaAt((d0 + d1) / 2), temp: w?.temperature_2m != null ? w.temperature_2m + adj : null,
+    });
+  }
+
+  // Hava özeti (gerekçeler için)
+  const ws = wx.filter(Boolean);
+  const wxSummary = ws.length ? {
+    tMin: +Math.min(...ws.map((w) => w.temperature_2m ?? 99)).toFixed(1),
+    precip48: +Math.max(...ws.map((w) => w.precip48 ?? 0)).toFixed(1),
+    snowDepthCm: Math.round(Math.max(...ws.map((w) => w.snow_depth ?? 0)) * 100),
+    frost: ws.some((w) => w.dew_point_2m != null && w.temperature_2m <= 0 && w.temperature_2m - w.dew_point_2m <= 1.5),
+    snowing: ws.some((w) => (w.snowfall ?? 0) > 0.05),
+  } : null;
+
+  const sum = (f) => chunks.reduce((a, c) => a + f(c), 0);
+  const totalRisk = sum((c) => c.risk);
+  const pStep = Math.max(1, Math.ceil(ep.length / 400)); // istemciye en fazla ~400 profil noktası
+  const rampLen = (f) => Math.round(ramps.filter(f).reduce((a, r) => a + r.len, 0));
+  return {
+    mode, distance, duration,
+    coords,
+    roadM: Object.fromEntries(Object.keys(ROAD_MULT).map((k) => [k, Math.round((route.classes || []).filter((c) => c[2] === k).reduce((x, c) => x + c[1] - c[0], 0))])),
+    roads: route.roads,
+    structures,
+    missingWx: scenario === 'live' ? missingWx / Math.max(1, wp.length) : 0,
+    wxSummary,
+    terrain: {
+      steepPct: P.steep, verySteepPct: P.verySteep,
+      steepKm: +sum((c) => c.steepKm).toFixed(1),
+      maxGrade: +Math.max(0, ...chunks.map((c) => c.maxGrade)).toFixed(1),
+      maxElev: Math.round(Math.max(...E)),
+      highKm: Math.round((ep.filter((_, i) => E[i] >= 1200).length * step) / 1000),
+      curves: curves.filter((c) => !c.hairpin).length,
+      hairpins: curves.filter((c) => c.hairpin).length,
+      tunnels: bigTunnels,
+      rampUpM: rampLen((r) => r.dir === 'yokuş'), rampDownM: rampLen((r) => r.dir === 'iniş'),
+      rampVeryM: rampLen((r) => r.very),
+      hillJunctions: hillJunctions.length, hillTurns: hillJunctions.filter((h) => h.turn).length,
+      roadKm: Object.fromEntries(Object.keys(ROAD_MULT).map((k) => [k, Math.round((route.classes || []).filter((c) => c[2] === k).reduce((a, c) => a + c[1] - c[0], 0) / 1000)])),
+      elevProfile: ep.filter((_, i) => i % pStep === 0 || i === ep.length - 1).map((p) => [Math.round(p.d), Math.round(E[Math.round(p.d / step)] ?? E[E.length - 1])]),
+    },
+    totalRisk: Math.round(totalRisk * (mode === 'sehir' ? 10 : 1)) / (mode === 'sehir' ? 10 : 1),
+    hazardTotals: Object.fromEntries(Object.keys(COEF).map((key) => [key, Math.round(sum((c) => c.parts[key] || 0))])),
+    chunks: chunks.map((c) => ({
+      d0: c.d0, d1: c.d1, risk: +c.risk.toFixed(2), density: +(c.risk / c.lenKm).toFixed(2),
+      maxElev: Math.round(c.maxElev), maxGrade: +c.maxGrade.toFixed(1), curves: c.nCurves, hairpins: c.nHairpins, junctions: c.nJunctions, road: c.roadCls,
+      hz: Object.fromEntries(Object.entries(c.hz).map(([key, v]) => [key, +v.toFixed(2)])), eta: c.eta, temp: c.temp != null ? +c.temp.toFixed(1) : null,
+    })),
+    curvePoints: curves.map((c) => ({ c: c.c, hairpin: c.hairpin, deg: c.deg })),
+    ramps,
+    hillJunctions,
+    worst: [...chunks].sort((a, b) => b.risk - a.risk).slice(0, 3).filter((c) => c.risk > (mode === 'sehir' ? 0.3 : 0.5)),
+  };
+}
+
+const HZ_TR = { snow: 'kar', ice: 'buzlanma', rain: 'sağanak', hail: 'dolu', wind: 'kuvvetli rüzgâr', fog: 'sis' };
+
+/** İnsan tarafından okunabilir gerekçeler */
+function explain(a, fastest) {
+  const out = [];
+  const t = a.terrain;
+  const city = a.mode === 'sehir';
+  if (fastest && a !== fastest) {
+    const dm = Math.round((a.duration - fastest.duration) / 60);
+    const dk = (a.distance - fastest.distance) / 1000;
+    out.push(dm > (city ? 0 : 2) ? `En hızlı rotadan ${dm} dk / ${city ? dk.toFixed(1).replace('.', ',') : Math.round(dk)} km daha uzun` : `En hızlı rotayla neredeyse aynı süre`);
+    const dr = fastest.totalRisk - a.totalRisk;
+    if (dr > 0 && fastest.totalRisk > 0) out.push(`En hızlı rotaya göre %${Math.round((dr / fastest.totalRisk) * 100)} daha düşük risk`);
+  }
+  const s = a.wxSummary;
+  if (s && s.tMin <= 2) {
+    const bits = [`${s.tMin.toLocaleString('tr-TR')} °C`];
+    if (s.snowing) bits.push('kar yağışı');
+    if (s.precip48 >= 0.5) bits.push(`son 48 saatte ${s.precip48.toLocaleString('tr-TR')} mm yağış`);
+    if (s.snowDepthCm) bits.push(`${s.snowDepthCm} cm kar örtüsü`);
+    if (s.frost) bits.push('kırağı koşulu (çiy noktası ≈ sıcaklık)');
+    const lvl = s.tMin <= 0 && (s.precip48 >= 0.5 || s.snowDepthCm) ? 'Yüksek gizli buz riski' : s.tMin <= 0 && s.frost ? 'Kırağı/buz riski' : s.tMin <= 0 ? 'Kuru soğuk: düşük ama sıfır olmayan buz riski' : s.precip48 >= 0.5 || s.snowDepthCm ? 'Islak zemin, donma sınırında sıcaklık' : 'Donma sınırına yakın sıcaklık (zemin kuru)';
+    out.push(`${lvl}: ${bits.join(', ')}`);
+  }
+  if (city) {
+    out.push(`Dik kesim (≥%${t.steepPct}): ${t.rampUpM} m yokuş, ${t.rampDownM} m iniş${t.rampVeryM ? `; bunun ${t.rampVeryM} m'si ≥%${t.verySteepPct}` : ''}`);
+    const rm = Object.fromEntries(Object.entries(a.roadM || {}).filter(([, v]) => v >= 50));
+    if (rm.sokak || rm.bulvar || rm.cadde) out.push(`Yol tipi: ${[rm.bulvar && `${(rm.bulvar / 1000).toFixed(1).replace('.', ',')} km bulvar`, rm.cadde && `${(rm.cadde / 1000).toFixed(1).replace('.', ',')} km cadde`, rm.sokak && `${(rm.sokak / 1000).toFixed(1).replace('.', ',')} km sokak (tuzlama/küreme önceliği düşük)`].filter(Boolean).join(', ')}`);
+    out.push(t.hillJunctions ? `${t.hillJunctions} kavşak dik eğimde (≥%${HILL_JUNCTION_PCT})${t.hillTurns ? `, ${t.hillTurns}'inde dönüş var` : ''} — yokuşta durup kalkma` : `Dik eğimde kavşak yok`);
+    const top = [...a.hillJunctions].sort((x, y) => junctionFactor(y.grade) * (y.turn ? 1.5 : 1) - junctionFactor(x.grade) * (x.turn ? 1.5 : 1)).slice(0, 3);
+    for (const h of top) out.push(`⚠ ${h.name || 'İsimsiz yol'} ${fmtKm(h.d)}. km: %${Math.abs(h.grade).toFixed(0)} ${h.grade > 0 ? 'yokuşta' : 'inişte'} kavşak${h.turn ? ' (dönüş)' : ''}`);
+    const ramp = [...a.ramps].sort((x, y) => y.max * y.len - x.max * x.len)[0];
+    if (ramp) out.push(`⚠ ${ramp.name || 'İsimsiz yol'} ${fmtKm(ramp.d0)}. km: ${ramp.len} m boyunca %${ramp.max.toFixed(0)}'e varan ${ramp.dir === 'iniş' ? 'dik iniş (buzda fren mesafesi)' : 'dik yokuş (kalkış/tutunma)'}`);
+    if (a.missingWx > 0.5) out.push('Kalkış zamanı tahmin penceresi dışında: hava riski hesaplanamadı');
+    return out;
+  }
+  out.push(`${t.steepKm} km dik (≥%${STEEP_PCT}) kesim, en dik ~%${Math.round(t.maxGrade)}`);
+  out.push(`${t.curves} keskin viraj${t.hairpins ? `, ${t.hairpins} firkete` : ''}`);
+  out.push(`En yüksek nokta ${t.maxElev} m${t.highKm ? `, ${t.highKm} km 1200 m üstünde` : ''}`);
+  const rk = t.roadKm || {};
+  const other = (rk['diğer'] || 0) + (rk.bulvar || 0) + (rk.cadde || 0) + (rk.sokak || 0);
+  out.push(`Yol tipi: ${[rk.otoyol && `${rk.otoyol} km otoyol`, rk.devlet && `${rk.devlet} km devlet yolu`, rk.il && `${rk.il} km il yolu`, other && `${other} km şehir içi/diğer`].filter(Boolean).join(', ')}`);
+  if (t.tunnels) out.push(`${t.tunnels} tünel tespit edildi (tünel içi hava etkisinden muaf sayıldı)`);
+  if (a.missingWx > 0.5) out.push('Kalkış zamanı tahmin penceresi dışında: hava riski hesaplanamadı');
+  for (const w of a.worst) {
+    const hzs = Object.keys(w.hz).filter((key) => w.parts[key] > 0.2).map((key) => HZ_TR[key]);
+    if (!hzs.length) continue;
+    const time = new Date(w.eta).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
+    const feats = [w.maxGrade >= STEEP_PCT && `%${w.maxGrade.toFixed(0)} eğim`, w.nHairpins && `${w.nHairpins} firkete`, w.nCurves && `${w.nCurves} viraj`].filter(Boolean).join(', ');
+    out.push(`⚠ ${Math.round(w.d0 / 1000)}. km (~${time}, ${Math.round(w.maxElev)} m): ${hzs.join(' + ')}${feats ? ` + ${feats}` : ''}`);
+  }
+  return out;
+}
+
+return { MODES, CITY_MAX_KM, STEEP_PCT, ROAD_MULT, SCENARIOS, hazards, analyzeRoute, explain };
+})();
+
+// ---- lib/plan.js ----
+const __m_plan = (() => {
+// Planlama: geocode -> aday rotalar -> risk analizi -> öneri + kalkış saati karşılaştırması.
+// Node (server.js) ve tarayıcı (web/index.html) tarafından ortak kullanılır.
+const { geocode, osrmRoute, pmap, HttpError } = __m_providers;
+const { haversine, bearing, offset, simplify, cumulative, overlapRatio, doubledLength } = __m_geo;
+const { analyzeRoute, explain, SCENARIOS, MODES, CITY_MAX_KM } = __m_risk;
+// 1 risk puanı kaç dakikaya bedel? Düşük = güvenliğe daha çok ağırlık
+const MINUTES_PER_RISK = 1.5;
+const DEP_OFFSETS_H = [0, 1, 2, 3, 6];
+const ANKARA = [32.8597, 39.9334]; // [lon, lat] — adres aramada varsayılan yakınlık
+const LIMITS = {
+  yol: { maxDetour: 1.6, maxRoutes: 5 },
+  sehir: { maxDetour: 1.4, maxRoutes: 8 },
+};
+
+/** Rota üzerinde, başlangıçtan d metredeki nokta */
+function pointAt(coords, cum, d) {
+  let j = 0;
+  while (j < cum.length - 1 && cum[j + 1] < d) j++;
+  return coords[j];
+}
+
+/**
+ * Aday rotalar: OSRM alternatifleri + sapma (via) noktaları.
+ * Şehirlerarası: düz hattın iki yanına 8–60 km. Şehir: en hızlı rotanın %25/%50/%75 noktalarından
+ * yola dik 400 m – 2,5 km (paralel caddeleri/vadi tabanını yakalamak için), 6 via.
+ */
+async function candidateRoutes(a, b, onProgress) {
+  const base = await osrmRoute([a, b], { alternatives: true });
+  const mode = base[0].distance < CITY_MAX_KM * 1000 ? 'sehir' : 'yol';
+  const L = LIMITS[mode];
+  const direct = haversine(a, b);
+  let vias;
+  if (mode === 'sehir') {
+    const f = base[0].coords, cum = cumulative(f), tot = cum[cum.length - 1];
+    const off = Math.min(2500, Math.max(400, direct * 0.25));
+    vias = [];
+    for (const [frac, k] of [[0.5, 1], [0.33, 0.7], [0.67, 0.7]]) {
+      const p = pointAt(f, cum, tot * frac);
+      const q = pointAt(f, cum, Math.min(tot, tot * frac + 50));
+      const brg = bearing(p, q);
+      vias.push(offset(p, brg + 90, off * k), offset(p, brg - 90, off * k));
+    }
+  } else {
+    const brg = bearing(a, b);
+    const mid = offset(a, brg, direct / 2);
+    const off = Math.min(60_000, Math.max(8_000, direct * 0.18));
+    vias = [
+      offset(mid, brg + 90, off), offset(mid, brg - 90, off),
+      offset(offset(a, brg, direct / 3), brg + 90, off * 0.6), offset(offset(a, brg, (2 * direct) / 3), brg - 90, off * 0.6),
+    ];
+  }
+  onProgress?.(`${vias.length + 1} aday rota isteniyor (OSRM, saniyede 1 istek)…`);
+  // OSRM istekleri sağlayıcıda 1/sn ile sıraya giriyor
+  const detours = await pmap(vias, (v) => osrmRoute([a, v, b]).then((r) => r[0]).catch(() => null), 2);
+
+  const fastest = base[0].duration;
+  const out = [];
+  for (const r of [...base, ...detours]) {
+    if (!r || r.duration > fastest * L.maxDetour) continue;
+    // Via noktası çıkmaz yola düşüp "git-dön" yapan adayları ele
+    if (r.snap?.length === 3 && doubledLength(r.coords, mode === 'sehir' ? 25 : 50, mode === 'sehir' ? 12 : 20, mode === 'sehir' ? 200 : 600) > Math.max(mode === 'sehir' ? 150 : 1500, r.distance * 0.01)) continue;
+    // Geometrik olarak neredeyse aynı rotaları tekilleştir (mesafe benzerliği yetmez)
+    const st = mode === 'sehir' ? 40 : 200, tol = mode === 'sehir' ? 25 : 120;
+    const dup = out.some((o) => overlapRatio(r.coords, o.coords, st, tol) > 0.95 && overlapRatio(o.coords, r.coords, st, tol) > 0.95);
+    if (!dup) out.push(r);
+  }
+  return { mode, routes: out.slice(0, L.maxRoutes) };
+}
+
+/** Google Maps yön linki: rotayı zorlamak için mesafeye göre eşit aralıklı ara noktalar */
+function gmapsLink(a, b, coords, mode) {
+  const cum = cumulative(coords);
+  const total = cum[cum.length - 1];
+  const n = mode === 'sehir' ? Math.min(3, Math.max(1, Math.floor(total / 2500))) : Math.min(6, Math.max(1, Math.floor(total / 40_000)));
+  const pts = [];
+  for (let i = 1; i <= n; i++) pts.push(pointAt(coords, cum, (total * i) / (n + 1)));
+  const ll = (p) => `${p[1].toFixed(5)},${p[0].toFixed(5)}`;
+  return `https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${ll(a)}&destination=${ll(b)}&waypoints=${encodeURIComponent(pts.map(ll).join('|'))}`;
+}
+
+/** "2026-12-10T08:00" gibi saat dilimsiz değerleri Türkiye saati (UTC+3) kabul et */
+function parseDeparture(dep) {
+  if (!dep) return Date.now();
+  const s = String(dep).trim();
+  const hasTz = /([zZ]|[+-]\d\d:?\d\d)$/.test(s);
+  const ms = new Date(hasTz || !s.includes('T') ? s : s + '+03:00').getTime();
+  if (!Number.isFinite(ms)) throw new HttpError(`Geçersiz kalkış zamanı: ${dep}`, 400);
+  return ms;
+}
+
+const riskLevel = (perKm) => (perKm < 0.3 ? 'düşük' : perKm < 1.5 ? 'orta' : perKm < 3.5 ? 'yüksek' : 'çok yüksek');
+const costOf = (r) => r.totalRisk + r.duration / 60 / MINUTES_PER_RISK;
+const hhmm = (ms) => new Date(ms).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
+
+/**
+ * from/to: metin ya da "enlem,boylam"; near: [lon,lat] adres arama yakınlığı (varsayılan Ankara);
+ * onProgress: ilerleme mesajları (tarayıcı arayüzü için)
+ */
+async function plan({ from, to, dep, scenario = 'live', near = ANKARA, onProgress } = {}) {
+  if (scenario !== 'live' && !SCENARIOS[scenario]) throw new HttpError(`Bilinmeyen senaryo: ${scenario}`, 400);
+  const departure = parseDeparture(dep);
+  onProgress?.('Adresler aranıyor…');
+  // Nominatim 1 istek/sn: sağlayıcıdaki kuyruk sıralı gönderir. Varış, başlangıca yakın sonuçlara öncelik verir.
+  const A = await geocode(from, { near });
+  const B = await geocode(to, { near: A.c });
+  if (haversine(A.c, B.c) < 300) throw new HttpError('Başlangıç ve varış noktası çok yakın (<300 m)', 400);
+  onProgress?.('Rotalar hesaplanıyor…');
+  const { mode, routes } = await candidateRoutes(A.c, B.c, onProgress);
+  onProgress?.(`${routes.length} rota için yükseklik profili ve hava tahmini…`);
+  const analyzed = await pmap(routes, (r) => analyzeRoute(r, { departure, scenario, mode }), 2);
+  const fastest = analyzed.reduce((x, y) => (y.duration < x.duration ? y : x));
+  for (const r of analyzed) r.cost = costOf(r);
+  let best = analyzed.reduce((x, y) => (y.cost < x.cost ? y : x));
+  // Histerezis: en hızlıdan sapmak için risk en az %10 (ve şehirde ≥1, yolda ≥10 puan) düşmeli.
+  // DEM gürültüsüne dayalı küçük farklar yüzünden ara sokaklarda zikzak önerilmesini engeller.
+  const gain = fastest.totalRisk - best.totalRisk;
+  if (best !== fastest && (gain < fastest.totalRisk * 0.1 || gain < (mode === 'sehir' ? 1 : 10))) best = fastest;
+  analyzed.sort((x, y) => (y === best) - (x === best) || x.cost - y.cost); // önerilen her zaman ilk
+
+  // Kalkış saati alternatifleri (yalnız canlı tahminde anlamlı). Arazi önbellekte, tahmin
+  // ızgara önbelleğinde olduğundan ek dış istek gerektirmez.
+  let departures = null;
+  if (scenario === 'live') {
+    const opts = [];
+    for (const h of DEP_OFFSETS_H) {
+      const t = departure + h * 3600_000;
+      const res = h === 0 ? analyzed : await pmap(routes, (r) => analyzeRoute(r, { departure: t, scenario, mode }), 2);
+      if (res.some((r) => r.missingWx > 0.5)) { opts.push({ offsetH: h, departure: t, available: false }); continue; }
+      const bestAt = res.reduce((x, y) => (costOf(y) < costOf(x) ? y : x));
+      opts.push({
+        offsetH: h, departure: t, available: true,
+        bestRoute: analyzed.findIndex((r) => r.coords === bestAt.coords),
+        totalRisk: bestAt.totalRisk,
+        durationMin: Math.round(bestAt.duration / 60),
+        hazardTotals: bestAt.hazardTotals,
+      });
+    }
+    const avail = opts.filter((d) => d.available);
+    const now0 = avail.find((d) => d.offsetH === 0);
+    const better = avail.filter((d) => d.offsetH > 0).sort((x, y) => x.totalRisk - y.totalRisk)[0];
+    const minGain = mode === 'sehir' ? 2 : 10;
+    departures = {
+      options: opts,
+      suggestion: now0 && better && better.totalRisk < now0.totalRisk * 0.7 && now0.totalRisk - better.totalRisk >= minGain
+        ? `${better.offsetH} saat sonra (${hhmm(better.departure)}) yola çıkarsanız risk %${Math.round((1 - better.totalRisk / Math.max(0.1, now0.totalRisk)) * 100)} azalıyor.`
+        : null,
+    };
+  }
+
+  return {
+    from: A, to: B, departure, scenario, mode, modeLabel: MODES[mode].label,
+    scenarioLabel: SCENARIOS[scenario]?.label ?? 'Canlı tahmin (Open-Meteo)',
+    departures,
+    routes: analyzed.map((r, i) => {
+      const line = simplify(r.coords.map((c, k) => [c[0], c[1], k]), mode === 'sehir' ? 4 : 12);
+      const cum = cumulative(r.coords);
+      const km = r.distance / 1000;
+      return {
+        id: i,
+        recommended: r === best,
+        fastest: r === fastest,
+        distanceKm: +km.toFixed(mode === 'sehir' ? 2 : 1),
+        durationMin: Math.max(1, Math.round(r.duration / 60)),
+        totalRisk: r.totalRisk,
+        riskPerKm: +(r.totalRisk / km).toFixed(2),
+        riskLevel: riskLevel(r.totalRisk / km),
+        hazardTotals: r.hazardTotals,
+        terrain: r.terrain,
+        structures: r.structures,
+        roads: r.roads,
+        reasons: explain(r, fastest),
+        gmaps: gmapsLink(A.c, B.c, r.coords, mode),
+        // [lat, lon, km] — istemci parçaları km'ye göre renklendirir
+        line: line.map(([x, y, k]) => [+y.toFixed(5), +x.toFixed(5), +(cum[k] / 1000).toFixed(3)]),
+        chunks: r.chunks,
+        curvePoints: r.curvePoints.map((c) => ({ c: [+c.c[1].toFixed(5), +c.c[0].toFixed(5)], hairpin: c.hairpin, deg: c.deg })),
+        hillJunctions: r.hillJunctions.map((h) => ({ c: [+h.c[1].toFixed(5), +h.c[0].toFixed(5)], grade: h.grade, name: h.name, turn: h.turn, km: +(h.d / 1000).toFixed(2) })),
+      };
+    }),
+  };
+}
+
+return { ANKARA, parseDeparture, plan };
+})();
+
+// ---- tarayıcı bağlantısı ----
+__m_providers.setDemSource(__m_dem_web.demElevations);
+window.HavaRotaLocal = {
+  plan: (opts) => __m_plan.plan(opts),
+  scenarios: () => ({ live: 'Canlı tahmin', ...Object.fromEntries(Object.entries(__m_risk.SCENARIOS).map(([k, v]) => [k, v.label])) }),
+};
+
+</script>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ROUTE_COLORS = ['#1557c0', '#7b4fb8', '#0f8a8a', '#a0522d', '#5b6b7d'];
+// km başına risk yoğunluğu -> renk (yeşil -> koyu kırmızı)
+const SCALE = [[0.3, '#2e9d5b'], [1.5, '#e5b800'], [3.5, '#f08c00'], [7, '#d9381e'], [Infinity, '#8e0f0f']];
+const riskColor = (d) => SCALE.find(([t]) => d < t)[1];
+const fmtRisk = (v) => (v < 100 ? (+v).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : Math.round(v));
+const LVL_COLOR = { 'düşük': 'var(--ok)', 'orta': '#9a7400', 'yüksek': 'var(--warn)', 'çok yüksek': 'var(--bad)' };
+const fmtDur = (m) => (m >= 60 ? `${Math.floor(m / 60)} sa ${m % 60} dk` : `${m} dk`);
+const fmtTime = (ms) => new Date(ms).toLocaleString('tr-TR', { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
+
+// Varsayılan kalkış: şimdi (Türkiye saati, dakika yuvarlanmış)
+(function initDep() {
+  const p = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date());
+  $('#dep').value = p.replace(' ', 'T');
+})();
+
+const map = L.map('map', { zoomControl: true }).setView([39.0, 35.2], 6);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+const layers = L.layerGroup().addTo(map);
+let state = null, selected = 0;
+
+// Sunucusuz sürümde (web/index.html) planlama kodu sayfaya gömülüdür: window.HavaRotaLocal
+const LOCAL = window.HavaRotaLocal || null;
+const getScenarios = () => (LOCAL ? Promise.resolve(LOCAL.scenarios()) : fetch('/api/scenarios').then((r) => r.json()));
+let userPos = null; // [lon, lat]
+getScenarios().then((s) => {
+  const sel = $('#scenario');
+  sel.innerHTML = Object.entries(s).map(([k, v]) => `<option value="${esc(k)}">${esc(k === 'live' ? 'Canlı tahmin' : 'Senaryo: ' + v)}</option>`).join('');
+  const q = new URLSearchParams(location.search);
+  try { const last = JSON.parse(localStorage.getItem('havarota.last') || 'null'); if (last && !q.get('from')) { $('#from').value = last.from; $('#to').value = last.to; } } catch {}
+  for (const k of ['from', 'to', 'scenario', 'dep']) if (q.get(k)) $('#' + k).value = q.get(k);
+  if (q.get('from') && q.get('to')) run();
+}).catch(() => {});
+
+$('#locBtn').onclick = () => {
+  if (!navigator.geolocation) { $('#status').innerHTML = '<div class="msg err">Tarayıcınız konum desteği vermiyor.</div>'; return; }
+  $('#locBtn').textContent = '⏳ Konum alınıyor…';
+  navigator.geolocation.getCurrentPosition((p) => {
+    userPos = [p.coords.longitude, p.coords.latitude];
+    $('#from').value = `Bulunduğum yer (${p.coords.latitude.toFixed(5)}, ${p.coords.longitude.toFixed(5)})`;
+    $('#locBtn').textContent = '📍 Bulunduğum yer';
+  }, (e) => {
+    $('#locBtn').textContent = '📍 Bulunduğum yer';
+    $('#status').innerHTML = `<div class="msg err">Konum alınamadı: ${esc(e.code === 1 ? 'izin verilmedi' : e.message)}. Konum için sayfa HTTPS üzerinden açılmalı.</div>`;
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+};
+$('#swapBtn').onclick = () => { const a = $('#from').value; $('#from').value = $('#to').value; $('#to').value = a; };
+$('#f').addEventListener('submit', (e) => { e.preventDefault(); run(); });
+
+async function run() {
+  const params = new URLSearchParams({ from: $('#from').value.trim(), to: $('#to').value.trim(), scenario: $('#scenario').value });
+  if ($('#dep').value) params.set('dep', $('#dep').value);
+  if (userPos) params.set('near', `${userPos[1]},${userPos[0]}`);
+  history.replaceState(null, '', '?' + params);
+  try { localStorage.setItem('havarota.last', JSON.stringify({ from: params.get('from'), to: params.get('to') })); } catch {}
+  $('#go').disabled = true;
+  $('#results').innerHTML = '';
+  const progress = (m) => { $('#status').innerHTML = `<div class="msg info"><span class="spinner"></span>${esc(m)}</div>`; };
+  progress('Rotalar, yükseklik profili ve hava tahmini hesaplanıyor… (10-20 sn sürebilir)');
+  try {
+    let data;
+    if (LOCAL) {
+      data = await LOCAL.plan({ from: params.get('from'), to: params.get('to'), dep: params.get('dep'), scenario: params.get('scenario'), near: userPos || undefined, onProgress: progress });
+    } else {
+      const res = await fetch('/api/plan?' + params);
+      data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+    }
+    state = data;
+    selected = data.routes.findIndex((r) => r.recommended);
+    $('#status').innerHTML = '';
+    render();
+    if (matchMedia('(max-width: 860px)').matches) $('#results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    $('#status').innerHTML = `<div class="msg err">Hesaplanamadı: ${esc(e.message)}</div>`;
+  } finally {
+    $('#go').disabled = false;
+  }
+}
+
+function profileSVG(r) {
+  const p = r.terrain.elevProfile;
+  if (!p.length) return '';
+  const W = 360, H = 80, maxD = p[p.length - 1][0] || 1;
+  const es = p.map((x) => x[1]);
+  const lo = Math.max(0, Math.min(...es) - 50), hi = Math.max(...es) + 50;
+  const X = (d) => (d / maxD) * W, Y = (e) => H - ((e - lo) / (hi - lo)) * (H - 4);
+  const pts = p.map(([d, e]) => `${X(d).toFixed(1)},${Y(e).toFixed(1)}`).join(' ');
+  // risk yoğunluğu bandı (alt şerit)
+  const band = r.chunks.map((c) => `<rect x="${X(c.d0).toFixed(1)}" y="${H - 5}" width="${Math.max(0.6, X(c.d1) - X(c.d0)).toFixed(1)}" height="5" fill="${riskColor(c.density)}"/>`).join('');
+  const grid = [1000, 1500, 2000].filter((v) => v > lo && v < hi).map((v) => `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#c9d3de" stroke-dasharray="3 3"/><text x="2" y="${Y(v) - 2}" font-size="9" fill="#8796a8">${v} m</text>`).join('');
+  return `<div class="profile"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Yükseklik profili, en yüksek ${r.terrain.maxElev} metre">
+    ${grid}<polygon points="0,${H} ${pts} ${W},${H}" fill="#dbe7f6"/><polyline points="${pts}" fill="none" stroke="#1557c0" stroke-width="1.6" vector-effect="non-scaling-stroke"/>${band}</svg>
+    <div class="cap"><span>0 km</span><span>Yükseklik profili · en yüksek ${r.terrain.maxElev} m · alt şerit: risk</span><span>${r.distanceKm} km</span></div></div>`;
+}
+
+function depBox(d) {
+  if (!d) return state.scenario !== 'live' ? `<div class="msg info" style="margin:0">Senaryo modunda hava her yerde ve her saatte aynı kabul edilir; kalkış saati karşılaştırması yalnızca canlı tahminde yapılır.</div>` : '';
+  const av = d.options.filter((o) => o.available);
+  if (!av.length) return '<div class="msg info" style="margin:0">Bu kalkış zamanı için tahmin bulunamadı (en fazla ~6 gün ileri).</div>';
+  const max = Math.max(1, ...av.map((o) => o.totalRisk));
+  const best = av.reduce((a, b) => (b.totalRisk < a.totalRisk ? b : a));
+  const rows = d.options.map((o) => o.available
+    ? `<tr class="${o === best ? 'best' : ''}"><td style="width:92px">${o.offsetH ? '+' + o.offsetH + ' sa' : 'Şimdi'} <span style="color:var(--muted);font-weight:400">${fmtTime(o.departure).split(' ').pop()}</span></td>
+       <td><div class="bar"><i style="width:${(o.totalRisk / max) * 100}%;background:${riskColor(o.totalRisk / Math.max(1, state.routes[o.bestRoute]?.distanceKm || 1))}"></i></div></td>
+       <td style="width:52px;text-align:right">${fmtRisk(o.totalRisk)}</td></tr>`
+    : `<tr><td>+${o.offsetH} sa</td><td colspan="2" style="color:var(--muted)">tahmin yok</td></tr>`).join('');
+  return `<div class="dep"><h3>Daha iyi kalkış saati</h3>
+    <p class="sug">${d.suggestion ? esc(d.suggestion) : 'Şimdiki kalkış, önümüzdeki 6 saatin en düşük riskli (ya da ona çok yakın) seçeneği.'}</p>
+    <table>${rows}</table><p class="hint" style="margin-top:6px">Her saat için en uygun rotanın toplam risk puanı.</p></div>`;
+}
+
+function render() {
+  const d = state;
+  const fromN = esc(d.from.short || d.from.name), toN = esc(d.to.short || d.to.name);
+  const rec = d.routes.find((r) => r.recommended), fast = d.routes.find((r) => r.fastest);
+  const head = `<div class="summary"><b>${fromN} → ${toN}</b> <span class="mode">${esc(d.modeLabel || '')}</span><br>${fmtTime(d.departure)} · ${esc(d.scenarioLabel)}<br>
+    ${d.routes.length} rota değerlendirildi. ${rec === fast ? 'En hızlı rota aynı zamanda en güvenlisi.' : `Önerilen rota en hızlıdan <b>${rec.durationMin - fast.durationMin} dk</b> uzun ama risk <b>%${Math.round((1 - rec.totalRisk / Math.max(1, fast.totalRisk)) * 100)}</b> daha düşük.`}</div>`;
+  const cards = d.routes.map((r, i) => `
+    <div class="card ${i === selected ? 'sel' : ''}" data-i="${i}" tabindex="0" role="button" aria-pressed="${i === selected}">
+      <div class="top"><span class="swatch" style="background:${ROUTE_COLORS[i % ROUTE_COLORS.length]}"></span>
+        <strong>Rota ${i + 1}</strong>
+        ${r.recommended ? '<span class="badge b-rec">Önerilen</span>' : ''}${r.fastest ? '<span class="badge b-fast">En hızlı</span>' : ''}
+        <span class="lvl" style="margin-left:auto;color:${LVL_COLOR[r.riskLevel]}">● ${esc(r.riskLevel)} risk</span></div>
+      <div class="roads">${r.roads.map(esc).join(' · ')}</div>
+      <div class="stats">
+        <div class="stat"><div class="k">Süre</div><div class="v">${fmtDur(r.durationMin)}</div></div>
+        <div class="stat"><div class="k">Mesafe</div><div class="v">${r.distanceKm < 40 ? r.distanceKm.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : Math.round(r.distanceKm)} km</div></div>
+        <div class="stat"><div class="k">Risk puanı</div><div class="v" style="color:${LVL_COLOR[r.riskLevel]}">${fmtRisk(r.totalRisk)}</div></div>
+      </div>
+      <ul>${r.reasons.map((x) => (x.startsWith('⚠') ? `<li class="w">${esc(x)}</li>` : `<li>${esc(x)}</li>`)).join('')}</ul>
+      ${profileSVG(r)}
+      <div class="actions"><a href="${esc(r.gmaps)}" target="_blank" rel="noopener">Google Maps'te aç ↗</a></div>
+    </div>`).join('');
+  const legend = `<div class="legend"><h3>Harita açıklaması</h3>Seçili rota, 2 km'lik parçaların km başına risk yoğunluğuna göre renklenir:
+    <div class="sc">${SCALE.map(([, c]) => `<span style="background:${c}"></span>`).join('')}</div><div class="lb"><span>düşük</span><span>orta</span><span>yüksek</span><span>çok yüksek</span></div>
+    <span style="color:#c62828;font-weight:800">⟲</span> firkete (≥120°), küçük noktalar keskin viraj (≥60°), <span style="color:#e65100;font-weight:800">▲</span> dik eğimde kavşak (yokuşta dur-kalk). Diğer rotalar ince çizgiyle gösterilir.</div>`;
+  $('#results').innerHTML = head + depBox(d.departures) + cards + legend;
+  $('#results').querySelectorAll('.card').forEach((el) => {
+    const pick = () => { selected = +el.dataset.i; render(); };
+    el.addEventListener('click', (e) => { if (!e.target.closest('a')) pick(); });
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+  });
+  drawMap();
+}
+
+function chunkAt(r, d) {
+  let lo = 0, hi = r.chunks.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (r.chunks[m].d0 <= d) lo = m; else hi = m - 1; }
+  return r.chunks[lo];
+}
+
+function drawMap() {
+  layers.clearLayers();
+  const d = state;
+  // önce seçili olmayanlar (altta), sonra seçili rota (üstte)
+  d.routes.forEach((r, i) => {
+    if (i === selected) return;
+    const pl = L.polyline(r.line.map((p) => [p[0], p[1]]), { color: ROUTE_COLORS[i % ROUTE_COLORS.length], weight: 4, opacity: 0.55, dashArray: r.recommended ? null : '6 6' })
+      .bindTooltip(`Rota ${i + 1}: ${fmtDur(r.durationMin)}, risk ${fmtRisk(r.totalRisk)}`).on('click', () => { selected = i; render(); });
+    layers.addLayer(pl);
+  });
+  const r = d.routes[selected];
+  // beyaz kontur + risk renkli parçalar
+  layers.addLayer(L.polyline(r.line.map((p) => [p[0], p[1]]), { color: '#fff', weight: 10, opacity: 0.95 }));
+  let seg = [], segColor = null;
+  const flush = () => { if (seg.length > 1) layers.addLayer(L.polyline(seg, { color: segColor, weight: 6, opacity: 1 })); };
+  for (const [lat, lon, km] of r.line) {
+    const c = chunkAt(r, km * 1000);
+    const col = riskColor(c ? c.density : 0);
+    if (col !== segColor) { if (seg.length) { seg.push([lat, lon]); flush(); } seg = [[lat, lon]]; segColor = col; } else seg.push([lat, lon]);
+  }
+  flush();
+  for (const cp of r.curvePoints) {
+    if (cp.hairpin) layers.addLayer(L.marker(cp.c, { icon: L.divIcon({ className: 'hp-icon', html: '⟲', iconSize: [18, 18] }), title: `Firkete (${cp.deg}°)` }).bindTooltip(`Firkete · ${cp.deg}° dönüş`));
+    else layers.addLayer(L.circleMarker(cp.c, { radius: 3, color: '#6b2a00', weight: 1, fillColor: '#ffb74d', fillOpacity: 1 }).bindTooltip(`Keskin viraj · ${cp.deg}°`));
+  }
+  for (const h of r.hillJunctions || []) {
+    layers.addLayer(L.marker(h.c, { icon: L.divIcon({ className: 'hj-icon', iconSize: [16, 14], iconAnchor: [8, 10] }), title: 'Yokuşta kavşak' })
+      .bindTooltip(`${esc(h.name || 'Kavşak')} · ${h.km.toLocaleString('tr-TR')}. km · %${Math.abs(h.grade).toFixed(0)} ${h.grade > 0 ? 'yokuşta' : 'inişte'} kavşak${h.turn ? ' (dönüş)' : ''}`));
+  }
+  const pin = (cls, c, t) => L.marker([c[1], c[0]], { icon: L.divIcon({ className: 'pin ' + cls, iconSize: [26, 26], iconAnchor: [13, 26] }), title: t }).bindTooltip(t);
+  layers.addLayer(pin('a', d.from.c, 'Başlangıç: ' + esc(d.from.short || d.from.name)));
+  layers.addLayer(pin('b', d.to.c, 'Varış: ' + esc(d.to.short || d.to.name)));
+  map.fitBounds(L.latLngBounds(d.routes.flatMap((x) => x.line.map((p) => [p[0], p[1]]))), { padding: [24, 24] });
+}
+</script>
+</body>
+</html>
