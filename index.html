@@ -6,14 +6,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>HavaRota — Kötü havada daha güvenli rota</title>
 <meta name="description" content="Hava durumunu otomatik okuyup buzlu iniş, dik yokuş ve yokuşta kavşaklardan kaçınan rota önerisi (prototip).">
-<meta name="theme-color" content="#0b1017">
+<meta name="theme-color" content="#0b1220">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="HavaRota">
 <meta name="color-scheme" content="dark light">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="favicon-16.png" type="image/png" sizes="16x16">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -36,12 +38,12 @@
     --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
   }
   [data-theme="dark"] {
-    --bg: #0b1017; --surface: #111922; --surface-2: #18222e; --surface-3: #213040; --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.14);
+    --bg: #0b1220; --surface: #111922; --surface-2: #18222e; --surface-3: #213040; --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.14);
     --ink: #eef3f8; --ink-2: #c4cfdb; --muted: #8d9cae;
     --brand: #4b8dff; --brand-2: #79b0ff; --brand-ink: #ffffff; --brand-soft: rgba(75,141,255,.16);
     --ok: #3ccf84; --ok-soft: rgba(60,207,132,.14); --warn: #f7b538; --warn-soft: rgba(247,181,56,.15); --bad: #ff6159; --bad-soft: rgba(255,97,89,.16);
     --sheet-shadow: 0 -10px 30px rgba(0,0,0,.5); --card-shadow: 0 1px 0 rgba(255,255,255,.04) inset;
-    --casing: #0b1017; --alt-route: #8796a8; --glass: rgba(17,25,34,.78);
+    --casing: #0b1220; --alt-route: #8796a8; --glass: rgba(17,25,34,.78);
   }
   [data-theme="light"] {
     --bg: #eef2f6; --surface: #ffffff; --surface-2: #f2f5f8; --surface-3: #e5ebf2; --line: rgba(15,23,32,.08); --line-2: rgba(15,23,32,.16);
@@ -74,7 +76,9 @@
   .topbar { position: absolute; z-index: 20; top: calc(var(--safe-t) + 10px); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
   .topbar > * { pointer-events: auto; }
   .brand { display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 14px 0 6px; border-radius: 99px; background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 2px 10px rgba(0,0,0,.25); font-weight: 750; font-size: 17px; letter-spacing: -.01em; }
-  .brand img { width: 32px; height: 32px; border-radius: 9px; }
+  .brand-mark { width: 32px; height: 32px; flex: none; display: block; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-2); }
+  .brand-word { line-height: 1; }
+  .brand-word b { font-weight: 800; color: var(--brand-2); }
   .iconbtn { width: 48px; height: 48px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); color: var(--ink); box-shadow: 0 2px 10px rgba(0,0,0,.25); cursor: pointer; }
 
   /* --- Alttan açılan kart (bottom sheet) --- */
@@ -264,7 +268,7 @@
 <body class="v-home">
 <div id="map" role="region" aria-label="Harita"></div>
 <div class="topbar">
-  <div class="brand"><img src="icon-180.png" alt="" width="32" height="32">HavaRota</div>
+  <div class="brand" role="img" aria-label="HavaRota"><svg class="brand-mark" viewBox="0 0 1024 1024" width="32" height="32" aria-hidden="true" focusable="false"> <clipPath id="hrm-tile"><rect width="1024" height="1024" rx="229.0688"/></clipPath> <g clip-path="url(#hrm-tile)"><defs> <linearGradient id="hrm-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a2d52"/><stop offset="1" stop-color="#0b1220"/></linearGradient> <linearGradient id="hrm-rt" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#3b7bff"/><stop offset="1" stop-color="#6cc4ff"/></linearGradient> </defs> <rect width="1024" height="1024" fill="url(#hrm-bg)"/> <g transform="translate(512 512) scale(1.05) translate(-516 -548)" stroke-linejoin="round" stroke-linecap="round"> <path d="M150 650 L310 420 L470 650 Z" fill="#2a4271" stroke="#2a4271" stroke-width="36"/> <path d="M270 650 L490 300 L710 650 Z" fill="#0b1220" stroke="#0b1220" stroke-width="76" opacity=".55"/> <path d="M270 650 L490 300 L710 650 Z" fill="#4a6aa6" stroke="#4a6aa6" stroke-width="36"/> <path d="M490 300 L421 410 L460 390 L492 420 L527 391 L559 410 Z" fill="#f2f6ff" stroke="#f2f6ff" stroke-width="36"/> <path d="M190 800 C 480 800 720 800 812 650" fill="none" stroke="#0b1220" stroke-width="128"/> <path d="M190 800 C 480 800 720 800 812 650" fill="none" stroke="url(#hrm-rt)" stroke-width="74"/> <circle cx="842" cy="590" r="70" fill="#0b1220"/> <circle cx="842" cy="590" r="56" fill="#ffffff"/> <circle cx="842" cy="590" r="22" fill="#3b7bff"/> </g></g> </svg><span class="brand-word" aria-hidden="true">Hava<b>Rota</b></span></div>
   <button class="iconbtn" id="setBtn" type="button" aria-label="Ayarlar"><svg class="i"><use href="#i-gear"/></svg></button>
 </div>
 
@@ -2797,7 +2801,7 @@ function applyTheme() {
   const p = themePref();
   const light = p === 'light' || (p === 'auto' && matchMedia('(prefers-color-scheme: light)').matches);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
-  document.querySelector('meta[name="theme-color"]').content = light ? '#eef2f6' : '#0b1017';
+  document.querySelector('meta[name="theme-color"]').content = light ? '#eef2f6' : '#0b1220';
   setTiles();
   if (state) drawRoutes(false);
 }
