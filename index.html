@@ -844,7 +844,7 @@ async function pmap(items, fn, concurrency = 4) {
 }
 
 /**
- * Türkçe katlama: büyük/küçük harf ve aksan farkını yok sayar ("Örencik Köyü" ~ "orencik koyu").
+ * Türkçe katlama: büyük/küçük harf ve aksan farkını yok sayar ("Çiğdem Mahallesi" ~ "cigdem mahallesi").
  * Önbellek anahtarları ve son aramalar/Ev/İş eşleştirmesi için. Aynı kopya public/index.html içinde de var.
  */
 function fold(s) {
@@ -927,7 +927,7 @@ async function geocode(q, { near } = {}) {
   const text = q.trim();
   const r = await nominatim(text, near, true);
   if (r) return r;
-  // Photon: "örencik kötü mezarlığı" gibi fazla/yanlış kelimeli girdilerde de en iyi eşleşmeyi bulur
+  // Photon: "çankaya kötü belediyesi" gibi fazla/yanlış kelimeli girdilerde de en iyi eşleşmeyi bulur
   try {
     const [p] = await suggest(text, { near }); // arayüzdeki öneriyle aynı önbellek anahtarı
     if (p) return { name: [p.label, p.sub].filter(Boolean).join(', '), short: p.label, c: p.c };
@@ -3039,7 +3039,7 @@ function renderConditions(c) {
 }
 
 /* ---------- yer yardımcıları ---------- */
-// Türkçe katlama (lib/providers.js fold() ile aynı): "Örencik KÖYÜ" ~ "orencik koyu"
+// Türkçe katlama (lib/providers.js fold() ile aynı): "ÇİĞDEM Mahallesi" ~ "cigdem mahallesi"
 const FOLD_MAP = { 'ı': 'i', 'ö': 'o', 'ü': 'u', 'ş': 's', 'ğ': 'g', 'ç': 'c', 'â': 'a', 'î': 'i', 'û': 'u' };
 const fold = (s) => String(s ?? '').toLocaleLowerCase('tr').replace(/[ıöüşğçâîû]/g, (c) => FOLD_MAP[c]).replace(/\s+/g, ' ').trim();
 // Kayıtlı yer: eski sürümde düz metin, yenide { label, c: [lon, lat] } (koordinat varsa ikinci arama yapılmaz)
