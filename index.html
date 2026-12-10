@@ -330,6 +330,11 @@
       <p>Yalnızca bu cihazda saklanır.</p>
     </div>
     <div class="group">
+      <span class="lbl">Ne kadar temkinli olayım?</span>
+      <div class="seg" id="cautionSeg"><button type="button" data-v="normal">Normal</button><button type="button" data-v="dikkatli">Dikkatli</button><button type="button" data-v="cok-dikkatli">Çok dikkatli</button></div>
+      <p id="cautionHint">Kötü havada yokuştan ve yokuştaki ışıklardan kaçınmak için ne kadar ek süreyi göze alayım.</p>
+    </div>
+    <div class="group">
       <span class="lbl">Tema</span>
       <div class="seg" id="themeSeg"><button type="button" data-v="auto">Otomatik</button><button type="button" data-v="dark">Koyu</button><button type="button" data-v="light">Açık</button></div>
     </div>
@@ -340,7 +345,7 @@
     </div>
     <div class="group">
       <span class="lbl">Hakkında</span>
-      <p>Prototip; karar desteği içindir, güvenliği garanti etmez. Yola çıkmadan önce <a href="https://www.kgm.gov.tr" target="_blank" rel="noopener">KGM yol durumu</a> ve <a href="https://www.mgm.gov.tr" target="_blank" rel="noopener">MGM uyarılarına</a> bakın. Veri: © OpenStreetMap katkıcıları, OSRM, Open-Meteo, AWS Terrain Tiles. Şehir içi eğimler 30 m'lik yüzey modelinden hesaplanır; kaba bir tahmindir.</p>
+      <p>Prototip; karar desteği içindir, güvenliği garanti etmez. Yola çıkmadan önce <a href="https://www.kgm.gov.tr" target="_blank" rel="noopener">KGM yol durumu</a> ve <a href="https://www.mgm.gov.tr" target="_blank" rel="noopener">MGM uyarılarına</a> bakın. Veri: © OpenStreetMap katkıcıları (Ankara yol ağı: ODbL), OSRM, Open-Meteo, AWS Terrain Tiles. Şehir içi eğimler 30 m'lik yüzey modelinden hesaplanır; kaba bir tahmindir.<span id="graphNote"></span></p>
     </div>
     <button class="primary" value="save" id="setSave">Kaydet</button>
   </form>
@@ -1120,6 +1125,10 @@ async function terrainOf(route, P) {
   });
   const gradeAt = (d) => grade[Math.max(0, Math.min(grade.length - 1, Math.round(d / step)))];
   const nameAt = (d) => (route.classes || []).find((c) => d >= c[0] && d < c[1])?.[3] || '';
+  // Şehir modunda grafik metrikleri (Ankara yol ağı; lib/plan-local.js): eğim/kavşak/ışık grafikten okunur,
+  // grafiğe oturmayan kesimlerde DEM yöntemine düşülür. Böylece yerel ve OSRM rotaları aynı ölçütle puanlanır.
+  const G = P === MODES.sehir && route.graph?.segs?.length ? route.graph : null;
+  const covered = G ? (d) => G.cover.some(([a, b]) => d >= a - 1 && d <= b + 1) : () => false;
 
   // 2) Virajlar: 25 m adımla yön değişimi, kavşak manevraları hariç
   const cp = resample(coords, CURVE_STEP);
@@ -1144,26 +1153,66 @@ async function terrainOf(route, P) {
     let j = i, mx = Math.abs(g);
     while (j + 1 < grade.length && Math.sign(grade[j + 1]) === dir && Math.abs(grade[j + 1]) >= P.steep) { j++; mx = Math.max(mx, Math.abs(grade[j])); }
     const len = (j - i + 1) * step;
-    if (j > i) ramps.push({ d0: ep[i].d, d1: ep[j].d, len: Math.round(len), max: +mx.toFixed(1), dir: dir > 0 ? 'yokuş' : 'iniş', very: mx >= P.verySteep, name: nameAt(ep[i].d) });
+    if (j > i && !covered((ep[i].d + ep[j].d) / 2)) ramps.push({ d0: ep[i].d, d1: ep[j].d, len: Math.round(len), max: +mx.toFixed(1), dir: dir > 0 ? 'yokuş' : 'iniş', very: mx >= P.verySteep, name: nameAt(ep[i].d) });
     i = j + 1;
   }
+  if (G) ramps.push(...graphRamps(G.segs, P));
+  ramps.sort((x, y) => x.d0 - y.d0);
 
   // 4) Yokuşta kavşaklar: OSRM kavşak noktaları, eğim >= %7 (şehirde dur-kalk; ışık/kavşak ayrımı yok)
   const hillJunctions = [];
+  if (G) {
+    // Grafik düğümleri: varış eğimi (kenarın son 60 m'si) >= %7 olan kavşak / ışık / dur / yol ver
+    for (const j of G.junctions) {
+      if (j.d < 60 || j.d > distance - 60 || Math.abs(j.grade) < HILL_JUNCTION_PCT) continue;
+      const h = { d: j.d, c: j.c, grade: +j.grade.toFixed(1), name: j.name || nameAt(j.d), turn: !!j.turning, signal: j.ctrl === 1, stop: j.ctrl === 2, w: stopWeight(j), src: 'graf' };
+      const dup = hillJunctions.find((x) => Math.abs(x.d - h.d) < 30);
+      if (dup) { if (junctionScore(h) > junctionScore(dup)) Object.assign(dup, h); continue; }
+      hillJunctions.push(h);
+    }
+  }
   const near = nearestIndex(cp);
   for (const it of route.intersections || []) {
     const idx = near(it.c);
     if (idx < 0) continue;
     const d = cp[idx].d;
     if (d < 60 || d > distance - 60) continue; // çıkış/varış noktası değil
+    if (covered(d)) continue; // grafikten zaten okundu
     const g = gradeAt(d);
     if (Math.abs(g) < HILL_JUNCTION_PCT) continue;
     if (hillJunctions.some((h) => Math.abs(h.d - d) < 40)) continue;
     hillJunctions.push({ d, c: it.c, grade: +g.toFixed(1), name: it.name || nameAt(d), turn: !!it.turn });
   }
 
-  return { step, ep, E, structures, grade, curves, ramps, hillJunctions };
+  hillJunctions.sort((x, y) => x.d - y.d);
+  return { step, ep, E, structures, grade, curves, ramps, hillJunctions, G, covered };
 }
+
+/**
+ * Grafik kesimlerinden dik rampalar: >= %8 metresi olan ardışık kesimler (aynı yön, aynı yol adı, < 40 m boşluk)
+ * birleştirilir. len = dik metre (kesim uzunluğu değil), veryLen = >= %12 metre.
+ */
+function graphRamps(segs, P) {
+  const out = [];
+  for (const dir of ['yokuş', 'iniş']) {
+    let cur = null;
+    for (const s of segs) {
+      const m = dir === 'yokuş' ? s.up8 : s.dn8;
+      if (m < 5) { if (cur && s.d0 - cur.d1 > 40) cur = null; continue; }
+      const v = dir === 'yokuş' ? s.up12 : s.dn12, mx = dir === 'yokuş' ? s.maxUp : s.maxDn;
+      if (cur && s.d0 - cur.d1 <= 40 && (!cur.name || !s.name || cur.name === s.name)) {
+        cur.d1 = s.d1; cur.len += m; cur.veryLen += v; cur.max = Math.max(cur.max, mx); cur.name ||= s.name;
+      } else {
+        cur = { d0: s.d0, d1: s.d1, len: m, veryLen: v, max: mx, dir, name: s.name, src: 'graf' };
+        out.push(cur);
+      }
+    }
+  }
+  return out.filter((r) => r.len >= 30).map((r) => ({ ...r, len: Math.round(r.len), veryLen: Math.round(r.veryLen), max: +r.max.toFixed(1), very: r.max >= P.verySteep }));
+}
+/** Yokuşta durup kalkma ağırlığı (lib/router-web.js ile aynı): ışık/dur 1, yol ver 0,8, dönülen kavşak 0,6, düz geçilen 0,3 */
+const stopWeight = (j) => (j.ctrl === 1 || j.ctrl === 2 ? 1 : j.ctrl === 3 ? 0.8 : j.turning ? 0.6 : 0.3);
+const junctionScore = (h) => junctionFactor(h.grade) * (h.turn ? 1.5 : 1) * (h.w ?? 1);
 
 /** Bir tahmin kaydından son 48 saat yağışını ve ETA saatindeki değerleri çıkar */
 function wxAt(f, kk) {
@@ -1182,7 +1231,7 @@ async function analyzeRoute(route, { departure = Date.now(), scenario = 'live', 
   // Arazi (profil + viraj) hava/kalkıştan bağımsızdır: rota nesnesinde önbelleklenir
   route._terrain ??= {};
   route._terrain[mode] ??= terrainOf(route, P);
-  const { step, ep, E, structures, grade, curves, ramps, hillJunctions } = await route._terrain[mode];
+  const { step, ep, E, structures, grade, curves, ramps, hillJunctions, G, covered } = await route._terrain[mode];
 
   // Hava: şehirlerarası ~10 km, şehirde ~3 km'de bir nokta; o noktaya varış saatindeki tahmin
   const wStep = Math.max(P.wStep, distance / 45);
@@ -1215,13 +1264,25 @@ async function analyzeRoute(route, { departure = Date.now(), scenario = 'live', 
     for (let i = Math.floor(d0 / step); i < ep.length && ep[i].d < d1; i++) {
       if (ep[i].d < d0) continue;
       const g = Math.abs(grade[i]);
-      maxGrade = Math.max(maxGrade, g);
       maxElev = Math.max(maxElev, E[i]);
       highKm += (step / 1000) * highFactor(E[i]);
+      if (covered(ep[i].d)) continue; // eğim grafikten (aşağıda)
+      maxGrade = Math.max(maxGrade, g);
       if (g >= P.steep) {
         const w = (step / 1000) * (g >= P.verySteep ? 2 : 1);
         if (grade[i] > 0) upKm += w; else downKm += w;
       }
+    }
+    let tunnelKmG = 0;
+    if (G) for (const s of G.segs) {
+      const ov = Math.min(d1, s.d1) - Math.max(d0, s.d0);
+      if (ov <= 0) continue;
+      const f = ov / Math.max(1, s.d1 - s.d0);
+      // >= %12 metre iki kez sayılır (DEM yöntemindeki "very steep x2" ile aynı)
+      upKm += ((s.up8 + s.up12) * f) / 1000;
+      downKm += ((s.dn8 + s.dn12) * f) / 1000;
+      maxGrade = Math.max(maxGrade, s.maxUp, s.maxDn);
+      if (s.tunnel) tunnelKmG += ov / 1000;
     }
     if (maxElev === -Infinity) maxElev = E[Math.min(E.length - 1, Math.round(d0 / step))] ?? 0;
     const cap = Math.min(1, (lenKm * 2) / Math.max(1e-9, upKm + downKm));
@@ -1231,9 +1292,9 @@ async function analyzeRoute(route, { departure = Date.now(), scenario = 'live', 
     const nCurves = cs.filter((c) => !c.hairpin).length;
     const nHairpins = cs.filter((c) => c.hairpin).length;
     const hj = hillJunctions.filter((h) => h.d >= d0 && h.d < d1);
-    const jScore = hj.reduce((a, h) => a + junctionFactor(h.grade) * (h.turn ? 1.5 : 1), 0);
+    const jScore = hj.reduce((a, h) => a + junctionScore(h), 0);
     // Tünel içindeki kısım kar/yağış/rüzgâra kapalı: maruziyet oranı
-    const tunnelKm = tunnels.reduce((a, t) => a + Math.max(0, Math.min(d1, t.d1) - Math.max(d0, t.d0)), 0) / 1000;
+    const tunnelKm = Math.min(lenKm, Math.max(tunnelKmG, tunnels.reduce((a, t) => a + Math.max(0, Math.min(d1, t.d1) - Math.max(d0, t.d0)), 0) / 1000));
     const exposure = Math.max(0, 1 - tunnelKm / lenKm);
     // Parçadaki baskın yol sınıfı
     const clsLen = {};
@@ -1300,8 +1361,10 @@ async function analyzeRoute(route, { departure = Date.now(), scenario = 'live', 
       hairpins: curves.filter((c) => c.hairpin).length,
       tunnels: bigTunnels,
       rampUpM: rampLen((r) => r.dir === 'yokuş'), rampDownM: rampLen((r) => r.dir === 'iniş'),
-      rampVeryM: rampLen((r) => r.very),
+      rampVeryM: Math.round(ramps.reduce((a, r) => a + (r.veryLen ?? (r.very ? r.len : 0)), 0)),
       hillJunctions: hillJunctions.length, hillTurns: hillJunctions.filter((h) => h.turn).length,
+      hillSignals: hillJunctions.filter((h) => h.signal || h.stop).length,
+      graphCover: G ? +Math.min(1, G.cover.reduce((a, [x, y]) => a + y - x, 0) / Math.max(1, distance)).toFixed(2) : 0,
       roadKm: Object.fromEntries(Object.keys(ROAD_MULT).map((k) => [k, Math.round((route.classes || []).filter((c) => c[2] === k).reduce((a, c) => a + c[1] - c[0], 0) / 1000)])),
       elevProfile: ep.filter((_, i) => i % pStep === 0 || i === ep.length - 1).map((p) => [Math.round(p.d), Math.round(E[Math.round(p.d / step)] ?? E[E.length - 1])]),
     },
@@ -1347,9 +1410,9 @@ function explain(a, fastest) {
     out.push(`Dik kesim (≥%${t.steepPct}): ${t.rampUpM} m yokuş, ${t.rampDownM} m iniş${t.rampVeryM ? `; bunun ${t.rampVeryM} m'si ≥%${t.verySteepPct}` : ''}`);
     const rm = Object.fromEntries(Object.entries(a.roadM || {}).filter(([, v]) => v >= 50));
     if (rm.sokak || rm.bulvar || rm.cadde) out.push(`Yol tipi: ${[rm.bulvar && `${(rm.bulvar / 1000).toFixed(1).replace('.', ',')} km bulvar`, rm.cadde && `${(rm.cadde / 1000).toFixed(1).replace('.', ',')} km cadde`, rm.sokak && `${(rm.sokak / 1000).toFixed(1).replace('.', ',')} km sokak (tuzlama/küreme önceliği düşük)`].filter(Boolean).join(', ')}`);
-    out.push(t.hillJunctions ? `${t.hillJunctions} kavşak dik eğimde (≥%${HILL_JUNCTION_PCT})${t.hillTurns ? `, ${t.hillTurns}'inde dönüş var` : ''} — yokuşta durup kalkma` : `Dik eğimde kavşak yok`);
-    const top = [...a.hillJunctions].sort((x, y) => junctionFactor(y.grade) * (y.turn ? 1.5 : 1) - junctionFactor(x.grade) * (x.turn ? 1.5 : 1)).slice(0, 3);
-    for (const h of top) out.push(`⚠ ${h.name || 'İsimsiz yol'} ${fmtKm(h.d)}. km: %${Math.abs(h.grade).toFixed(0)} ${h.grade > 0 ? 'yokuşta' : 'inişte'} kavşak${h.turn ? ' (dönüş)' : ''}`);
+    out.push(t.hillJunctions ? `${t.hillJunctions} kavşak dik eğimde (≥%${HILL_JUNCTION_PCT})${t.hillSignals ? `, ${t.hillSignals}'inde ışık/dur` : ''}${t.hillTurns ? `, ${t.hillTurns}'inde dönüş var` : ''} — yokuşta durup kalkma` : `Dik eğimde kavşak yok`);
+    const top = [...a.hillJunctions].sort((x, y) => junctionScore(y) - junctionScore(x)).slice(0, 3);
+    for (const h of top) out.push(`⚠ ${h.name || 'İsimsiz yol'} ${fmtKm(h.d)}. km: %${Math.abs(h.grade).toFixed(0)} ${h.grade > 0 ? 'yokuşta' : 'inişte'} ${h.signal ? 'trafik ışığı' : h.stop ? 'dur levhası' : 'kavşak'}${h.turn ? ' (dönüş)' : ''}`);
     const ramp = [...a.ramps].sort((x, y) => y.max * y.len - x.max * x.len)[0];
     if (ramp) out.push(`⚠ ${ramp.name || 'İsimsiz yol'} ${fmtKm(ramp.d0)}. km: ${ramp.len} m boyunca %${ramp.max.toFixed(0)}'e varan ${ramp.dir === 'iniş' ? 'dik iniş (buzda fren mesafesi)' : 'dik yokuş (kalkış/tutunma)'}`);
     if (a.missingWx > 0.5) out.push('Kalkış zamanı tahmin penceresi dışında: hava riski hesaplanamadı');
@@ -1470,6 +1533,995 @@ async function roadConditions(point, { now = Date.now(), scenario = 'live' } = {
 return { MODES, CITY_MAX_KM, STEEP_PCT, ROAD_MULT, SCENARIOS, hazards, analyzeRoute, explain, hazardLevel, roadConditions };
 })();
 
+// ---- lib/router-web.js ----
+const __m_router_web = (() => {
+// Yerel (sunucusuz) Ankara rota motoru: ikili grafik çözücü + kenar tabanlı A* (ikili yığın).
+// tools/build-ankara-graph.mjs'in ürettiği web/ankara-graph.bin.gz ile çalışır.
+//
+// routerCore() kendi kendine yeten bir fabrikadır (dış import/kapanış yok): Web Worker'a
+// Function.prototype.toString ile kaynak olarak gönderilebilir; böylece tek dosyalık web/index.html
+// paketinde de ayrı worker dosyası gerekmez. createRouter() Worker'ı dener, olmazsa ana iş parçacığında çalışır.
+//
+// Arama durumu = yay (yönlü kenar): dönüş cezaları, U dönüşü yasağı ve OSM dönüş yasakları (via düğüm)
+// uygulanabilir. Maliyet = süre (s) + W * SEC_PER_RISK * risk; risk katsayıları (K) çağıran taraftan
+// gelir (lib/plan-local.js, lib/risk.js hazards() ile). K = 0 iken en hızlı rota.
+
+function routerCore() {
+  const SEC_PER_RISK = 90; // lib/plan.js MINUTES_PER_RISK = 1,5 dk ile aynı
+  const HILL_PCT = 7; // risk.js HILL_JUNCTION_PCT
+  // Yol sınıfı risk çarpanı (risk.js ROAD_MULT'un OSM sınıfına uyarlaması: ana arter düşük, sokak yüksek)
+  const CLASS_MULT = { motorway: 0.6, motorway_link: 0.7, trunk: 0.7, trunk_link: 0.8, primary: 0.8, primary_link: 0.9, secondary: 0.9, secondary_link: 1, tertiary: 1, tertiary_link: 1.1, unclassified: 1.3, residential: 1.4, living_street: 1.6 };
+  const SNAP_AVOID = { motorway: 120, motorway_link: 80, trunk: 40, trunk_link: 80 }; // başlangıç/varışı bu yollara oturtmaktan kaçın (m)
+  const R = 6371000, D2R = Math.PI / 180;
+
+  async function gunzip(buf) {
+    const u8 = new Uint8Array(buf);
+    if (!(u8[0] === 0x1f && u8[1] === 0x8b)) return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength); // sunucu zaten açmış
+    if (typeof DecompressionStream === 'undefined') throw new Error('Tarayıcı gzip açmayı desteklemiyor (DecompressionStream)');
+    const ds = new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(ds).arrayBuffer();
+  }
+
+  function decode(ab) {
+    const dv = new DataView(ab);
+    const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+    if (magic !== 'HRG1') throw new Error('Geçersiz grafik dosyası');
+    const metaLen = dv.getUint32(8, true);
+    const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(ab, 12, metaLen)));
+    const T = { Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array };
+    const S = {};
+    let off = 12 + metaLen;
+    for (const [name, type, n] of meta.sections) {
+      off += (4 - (off % 4)) % 4;
+      S[name] = new T[type](ab, off, n);
+      off += n * T[type].BYTES_PER_ELEMENT;
+    }
+    const V = meta.V, E = meta.E;
+    // düğümler (1e-6 derece, delta)
+    const lon = new Float64Array(V), lat = new Float64Array(V);
+    let x = 0, y = 0;
+    for (let i = 0; i < V; i++) { x += S.vLon[i]; y += S.vLat[i]; lon[i] = x / 1e6; lat[i] = y / 1e6; }
+    const lat0 = (meta.bbox.s + meta.bbox.n) / 2, kx = R * D2R * Math.cos(lat0 * D2R), ky = R * D2R;
+    const vx = new Float64Array(V), vy = new Float64Array(V);
+    for (let i = 0; i < V; i++) { vx[i] = lon[i] * kx; vy[i] = lat[i] * ky; }
+    const eu = new Int32Array(E), ev = new Int32Array(E);
+    let u = 0;
+    for (let i = 0; i < E; i++) { u += S.eFromD[i]; eu[i] = u; ev[i] = u + S.eTo[i]; }
+    const shapeOff = new Int32Array(E + 1);
+    for (let i = 0; i < E; i++) shapeOff[i + 1] = shapeOff[i] + S.eShapeN[i];
+    // yaylar: a = 2e (u->v), 2e+1 (v->u)
+    const deg = new Uint16Array(V);
+    const outCount = new Int32Array(V + 1);
+    for (let e = 0; e < E; e++) {
+      deg[eu[e]]++; if (ev[e] !== eu[e]) deg[ev[e]]++;
+      if (S.eFlags[e] & 1) outCount[eu[e] + 1]++;
+      if (S.eFlags[e] & 2) outCount[ev[e] + 1]++;
+    }
+    for (let i = 0; i < V; i++) outCount[i + 1] += outCount[i];
+    const firstOut = outCount.slice();
+    const outArc = new Int32Array(firstOut[V]);
+    const fill = firstOut.slice(0, V);
+    for (let e = 0; e < E; e++) {
+      if (S.eFlags[e] & 1) outArc[fill[eu[e]]++] = 2 * e;
+      if (S.eFlags[e] & 2) outArc[fill[ev[e]]++] = 2 * e + 1;
+    }
+    const banned = new Set();
+    for (let i = 0; i < S.banned.length; i += 2) banned.add(S.banned[i] * 4194304 + S.banned[i + 1]);
+    let maxKmh = 0;
+    for (let e = 0; e < E; e++) maxKmh = Math.max(maxKmh, S.eKmh[e]);
+    return { meta, S, V, E, lon, lat, vx, vy, kx, ky, eu, ev, shapeOff, deg, firstOut, outArc, banned, maxMs: maxKmh / 3.6, grid: null, names: meta.strings, classes: meta.classes };
+  }
+
+  /** Kenar geometrisi [[lon,lat],...] (u'dan v'ye) */
+  function edgeCoords(G, e) {
+    const out = [[G.lon[G.eu[e]], G.lat[G.eu[e]]]];
+    let x = Math.round(G.lon[G.eu[e]] * 1e5), y = Math.round(G.lat[G.eu[e]] * 1e5);
+    for (let k = G.shapeOff[e]; k < G.shapeOff[e + 1]; k++) {
+      x += G.S.shape[2 * k]; y += G.S.shape[2 * k + 1];
+      out.push([x / 1e5, y / 1e5]);
+    }
+    out.push([G.lon[G.ev[e]], G.lat[G.ev[e]]]);
+    return out;
+  }
+
+  function buildGrid(G) {
+    const cell = 0.0025;
+    const { bbox } = G.meta;
+    const W = Math.ceil((bbox.e - bbox.w + 0.02) / cell), H = Math.ceil((bbox.n - bbox.s + 0.02) / cell);
+    const ox = bbox.w - 0.01, oy = bbox.s - 0.01;
+    const buckets = new Map();
+    for (let e = 0; e < G.E; e++) {
+      const c = edgeCoords(G, e);
+      const seen = new Set();
+      for (let i = 0; i < c.length - 1; i++) {
+        const x0 = Math.floor((Math.min(c[i][0], c[i + 1][0]) - ox) / cell), x1 = Math.floor((Math.max(c[i][0], c[i + 1][0]) - ox) / cell);
+        const y0 = Math.floor((Math.min(c[i][1], c[i + 1][1]) - oy) / cell), y1 = Math.floor((Math.max(c[i][1], c[i + 1][1]) - oy) / cell);
+        for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) {
+          const k = gy * W + gx;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          let b = buckets.get(k);
+          if (!b) buckets.set(k, (b = []));
+          b.push(e);
+        }
+      }
+    }
+    G.grid = { cell, W, H, ox, oy, buckets };
+  }
+
+  /** Noktayı en yakın kenara oturt: {e, t (uzunluk oranı), d (m), p:[lon,lat]} */
+  function snap(G, p, maxM = 400) {
+    if (!G.grid) buildGrid(G);
+    const { cell, W, ox, oy, buckets } = G.grid;
+    const gx = Math.floor((p[0] - ox) / cell), gy = Math.floor((p[1] - oy) / cell);
+    const px = p[0] * G.kx, py = p[1] * G.ky;
+    let best = null;
+    for (let r = 0; r <= 3; r++) {
+      for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        for (const e of buckets.get((gy + dy) * W + gx + dx) || []) {
+          const c = edgeCoords(G, e);
+          let acc = 0, total = 0;
+          const segL = [];
+          for (let i = 0; i < c.length - 1; i++) { const l = Math.hypot((c[i + 1][0] - c[i][0]) * G.kx, (c[i + 1][1] - c[i][1]) * G.ky); segL.push(l); total += l; }
+          for (let i = 0; i < c.length - 1; i++) {
+            const ax = c[i][0] * G.kx, ay = c[i][1] * G.ky, bx = c[i + 1][0] * G.kx, by = c[i + 1][1] * G.ky;
+            const L2 = (bx - ax) ** 2 + (by - ay) ** 2 || 1e-9;
+            const tt = Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / L2));
+            const d = Math.hypot(ax + tt * (bx - ax) - px, ay + tt * (by - ay) - py);
+            const eff = d + (SNAP_AVOID[G.classes[G.S.eCls[e]]] || 0);
+            if (!best || eff < best.eff) best = { e, eff, d, t: total > 0 ? (acc + tt * segL[i]) / total : 0, p: [c[i][0] + tt * (c[i + 1][0] - c[i][0]), c[i][1] + tt * (c[i + 1][1] - c[i][1])] };
+            acc += segL[i];
+          }
+        }
+      }
+      if (best && best.eff < r * cell * G.ky * 0.8) break; // daha uzak halkada daha yakını olamaz
+    }
+    if (!best || best.d > maxM) return null;
+    return best;
+  }
+
+  // ---- maliyet --------------------------------------------------------------------------
+  const arcDir = (a) => a & 1;
+  /** Yayın ilerleme yönündeki istatistikleri */
+  function arcInfo(G, a) {
+    const e = a >> 1, S = G.S, fw = !(a & 1);
+    return {
+      e, fw, len: S.eLen[e], cls: G.classes[S.eCls[e]], kmh: S.eKmh[e], flags: S.eFlags[e],
+      up8: fw ? S.eUp8[e] : S.eDn8[e], up12: fw ? S.eUp12[e] : S.eDn12[e],
+      dn8: fw ? S.eDn8[e] : S.eUp8[e], dn12: fw ? S.eDn12[e] : S.eUp12[e],
+      maxUp: (fw ? S.eMaxUp[e] : S.eMaxDn[e]) / 5, maxDn: (fw ? S.eMaxDn[e] : S.eMaxUp[e]) / 5,
+      rise: (fw ? S.eRise[e] : S.eFall[e]) / 10, fall: (fw ? S.eFall[e] : S.eRise[e]) / 10,
+      gArrive: fw ? S.eG1[e] / 4 : -S.eG0[e] / 4,
+      sharp: S.eCurve[e] & 15, hairpin: S.eCurve[e] >> 4,
+      head: fw ? G.ev[e] : G.eu[e], tail: fw ? G.eu[e] : G.ev[e],
+      bIn: fw ? (S.eB1[e] * 360) / 256 : ((S.eB0[e] * 360) / 256 + 180) % 360, // varıştaki gidiş yönü
+      bOut: fw ? (S.eB0[e] * 360) / 256 : ((S.eB1[e] * 360) / 256 + 180) % 360, // çıkıştaki gidiş yönü
+    };
+  }
+
+  /** Sorgu başına yay maliyet tabloları: süre (s) ve risk puanı */
+  function prepare(G, K) {
+    const A = 2 * G.E;
+    const time = new Float32Array(A), risk = new Float32Array(A), bOut = new Float32Array(A), bIn = new Float32Array(A), gArr = new Float32Array(A), mult = new Float32Array(A);
+    const S = G.S;
+    for (let a = 0; a < A; a++) {
+      const e = a >> 1;
+      const fw = !(a & 1);
+      if (!(S.eFlags[e] & (fw ? 1 : 2))) { time[a] = Infinity; continue; }
+      const len = S.eLen[e];
+      time[a] = len / (S.eKmh[e] / 3.6);
+      const cls = G.classes[S.eCls[e]];
+      const tunnel = S.eFlags[e] & 4, bridge = S.eFlags[e] & 8;
+      const m = tunnel ? 0 : CLASS_MULT[cls] ?? 1.2;
+      mult[a] = m;
+      const up = (fw ? S.eUp8[e] + S.eUp12[e] : S.eDn8[e] + S.eDn12[e]) / 1000;
+      const dn = (fw ? S.eDn8[e] + S.eDn12[e] : S.eUp8[e] + S.eUp12[e]) / 1000;
+      const sharp = S.eCurve[e] & 15, hp = S.eCurve[e] >> 4;
+      risk[a] = m * (K.base * (len / 1000) + K.steepUp * up + K.steepDn * dn + K.curve * sharp + K.hairpin * hp) + (bridge ? K.bridge * (len / 1000) : 0);
+      bOut[a] = fw ? (S.eB0[e] * 360) / 256 : ((S.eB1[e] * 360) / 256 + 180) % 360;
+      bIn[a] = fw ? (S.eB1[e] * 360) / 256 : ((S.eB0[e] * 360) / 256 + 180) % 360;
+      gArr[a] = fw ? S.eG1[e] / 4 : -S.eG0[e] / 4;
+    }
+    return { K, time, risk, bOut, bIn, gArr, mult };
+  }
+
+  const jFactor = (g) => Math.max(0, Math.min(2, (Math.abs(g) - 5) / 5)); // risk.js junctionFactor
+  /** a -> b geçişi (a'nın varış düğümünde): {t: süre (s), r: risk} ya da null (yasak) */
+  function transition(G, P, a, b, out) {
+    const ea = a >> 1, eb = b >> 1;
+    const h = arcDir(a) ? G.eu[ea] : G.ev[ea];
+    if (ea === eb) { // aynı kenardan geri dönüş: yalnız çıkmaz sokakta
+      if (G.deg[h] > 1) return false;
+      out.t = 30; out.r = 0; out.turn = 180; return true;
+    }
+    if (G.banned.size && G.banned.has(a * 4194304 + b)) return false;
+    let d = P.bOut[b] - P.bIn[a];
+    d = ((d + 540) % 360) - 180; // + sağ, - sol
+    const ad = Math.abs(d);
+    const S = G.S;
+    const round = S.eFlags[ea] & 16 && S.eFlags[eb] & 16;
+    let t = 0;
+    if (!round) {
+      if (ad >= 150) t = 30; // U dönüşü (ayrık yolda göbekten dönüş)
+      else if (d <= -35) t = 10; // sola dönüş (karşı akışı kesme)
+      else if (d >= 35) t = 5;
+    }
+    const ctrl = S.vCtrl[h];
+    const junction = G.deg[h] >= 3;
+    if (ctrl === 1) t += 10; else if (ctrl === 2) t += 6; else if (ctrl === 3) t += 2; else if (junction) t += 1;
+    let r = 0;
+    const turning = ad >= 35 && !round;
+    if (ctrl || junction) {
+      const g = P.gArr[a];
+      if (Math.abs(g) >= HILL_PCT) {
+        const stopW = ctrl === 1 || ctrl === 2 ? 1 : ctrl === 3 ? 0.8 : turning ? 0.6 : 0.3;
+        r = (g > 0 ? P.K.junctionUp : P.K.junctionDn) * jFactor(g) * (turning ? 1.5 : 1) * stopW * Math.max(0.6, P.mult[a]);
+      }
+    }
+    if (ad >= 150 && !round) r += P.K.uturn;
+    out.t = t; out.r = r; out.turn = d; return true;
+  }
+
+  // ---- ikili yığın ------------------------------------------------------------------------
+  function Heap(cap = 1 << 16) {
+    let k = new Float64Array(cap), v = new Int32Array(cap), n = 0;
+    return {
+      get size() { return n; },
+      push(key, val) {
+        if (n === k.length) { const k2 = new Float64Array(n * 2); k2.set(k); k = k2; const v2 = new Int32Array(n * 2); v2.set(v); v = v2; }
+        let i = n++;
+        while (i > 0) { const p = (i - 1) >> 1; if (k[p] <= key) break; k[i] = k[p]; v[i] = v[p]; i = p; }
+        k[i] = key; v[i] = val;
+      },
+      minKey() { return k[0]; },
+      pop() {
+        const top = v[0];
+        const lk = k[--n], lv = v[n];
+        let i = 0;
+        for (;;) {
+          let c = 2 * i + 1;
+          if (c >= n) break;
+          if (c + 1 < n && k[c + 1] < k[c]) c++;
+          if (k[c] >= lk) break;
+          k[i] = k[c]; v[i] = v[c]; i = c;
+        }
+        k[i] = lk; v[i] = lv;
+        return top;
+      },
+    };
+  }
+
+  /**
+   * Kenar tabanlı A*. W: risk ağırlığı (0 = en hızlı). Dönen: {arcs:[...], cost} ya da null.
+   * src/dst: snap() sonuçları.
+   */
+  function search(G, P, src, dst, W) {
+    const A = 2 * G.E;
+    if (!G.dist || G.dist.length !== A) { G.dist = new Float64Array(A); G.pred = new Int32Array(A); G.stamp = new Int32Array(A); G.done = new Int32Array(A); G.qid = 0; }
+    const { dist, pred, stamp, done } = G;
+    const q = ++G.qid;
+    const c = (a) => P.time[a] + W * SEC_PER_RISK * P.risk[a];
+    const tx = dst.p[0] * G.kx, ty = dst.p[1] * G.ky;
+    const hv = (v) => Math.hypot(G.vx[v] - tx, G.vy[v] - ty) / G.maxMs;
+    const heap = Heap();
+    const tr = { t: 0, r: 0, turn: 0 };
+    let best = Infinity, bestLast = -1, bestTail = 0;
+    // aynı kenar üzerinde doğrudan
+    if (src.e === dst.e) {
+      if (dst.t >= src.t && isFinite(P.time[2 * src.e])) { best = (dst.t - src.t) * c(2 * src.e); bestLast = 2 * src.e; bestTail = -1; }
+      if (dst.t < src.t && isFinite(P.time[2 * src.e + 1]) && (src.t - dst.t) * c(2 * src.e + 1) < best) { best = (src.t - dst.t) * c(2 * src.e + 1); bestLast = 2 * src.e + 1; bestTail = -1; }
+    }
+    for (const [a, frac] of [[2 * src.e, 1 - src.t], [2 * src.e + 1, src.t]]) {
+      if (!isFinite(P.time[a])) continue;
+      dist[a] = frac * c(a); pred[a] = -1; stamp[a] = q;
+      const h = arcDir(a) ? G.eu[a >> 1] : G.ev[a >> 1];
+      heap.push(dist[a] + hv(h), a);
+    }
+    const tgt = [[2 * dst.e, dst.t], [2 * dst.e + 1, 1 - dst.t]];
+    let settled = 0;
+    while (heap.size) {
+      if (heap.minKey() >= best) break;
+      const a = heap.pop();
+      if (done[a] === q) continue;
+      done[a] = q; settled++;
+      const da = dist[a];
+      const h = arcDir(a) ? G.eu[a >> 1] : G.ev[a >> 1];
+      // varış kenarına giriş
+      for (const [b, frac] of tgt) {
+        if (!isFinite(P.time[b])) continue;
+        const tail = arcDir(b) ? G.ev[b >> 1] : G.eu[b >> 1];
+        if (tail !== h || !transition(G, P, a, b, tr)) continue;
+        const tot = da + tr.t + W * SEC_PER_RISK * tr.r + frac * c(b);
+        if (tot < best) { best = tot; bestLast = b; bestTail = a; }
+      }
+      for (let i = G.firstOut[h]; i < G.firstOut[h + 1]; i++) {
+        const b = G.outArc[i];
+        if (done[b] === q) continue;
+        if (!transition(G, P, a, b, tr)) continue;
+        const nd = da + tr.t + W * SEC_PER_RISK * tr.r + c(b);
+        if (stamp[b] !== q || nd < dist[b]) {
+          dist[b] = nd; pred[b] = a; stamp[b] = q;
+          const hb = arcDir(b) ? G.eu[b >> 1] : G.ev[b >> 1];
+          heap.push(nd + hv(hb), b);
+        }
+      }
+    }
+    if (bestLast < 0) return null;
+    const arcs = [bestLast];
+    if (bestTail >= 0) { let x = bestTail; while (x !== -1) { arcs.push(x); x = pred[x]; } }
+    arcs.reverse();
+    return { arcs, cost: best, settled };
+  }
+
+  /** Yol: rota nesnesi (geometri, süre, istatistik, kavşaklar, adımlar) */
+  function describe(G, P, path, src, dst) {
+    const { arcs } = path;
+    const S = G.S;
+    const coords = [];
+    const steps = []; // [d0, d1, cls, name, ref]
+    const nodes = []; // geçilen düğümler
+    const st = { time: 0, risk: 0, steepUp: 0, steepDn: 0, veryUp: 0, veryDn: 0, rise: 0, fall: 0, hillStops: 0, hillJunctions: 0, signals: 0, turnsL: 0, turnsR: 0, sharp: 0, residentialM: 0, arterialM: 0, maxUp: 0, maxDn: 0 };
+    let d = 0;
+    const tr = { t: 0, r: 0, turn: 0 };
+    const gSegs = [], gJunctions = [];
+    const same = arcs.length === 1 && src.e === dst.e;
+    for (let i = 0; i < arcs.length; i++) {
+      const a = arcs[i], e = a >> 1, fw = !(a & 1);
+      // kenarın kullanılan kesri [f0, f1] (ileri yönde, uzunluk oranı)
+      let f0 = 0, f1 = 1;
+      if (i === 0) { if (fw) f0 = src.t; else f1 = src.t; }
+      if (i === arcs.length - 1) { if (fw) f1 = same ? dst.t : dst.t; else f0 = dst.t; }
+      if (same && fw) { f0 = src.t; f1 = dst.t; }
+      if (same && !fw) { f0 = dst.t; f1 = src.t; }
+      const frac = Math.max(0, f1 - f0);
+      let g = edgeCoords(G, e);
+      g = cut(g, f0, f1);
+      if (!fw) g.reverse();
+      for (const p of g) { const l = coords[coords.length - 1]; if (!l || l[0] !== p[0] || l[1] !== p[1]) coords.push(p); }
+      const info = arcInfo(G, a);
+      const len = info.len * frac;
+      st.time += P.time[a] * frac; st.risk += P.risk[a] * frac;
+      st.steepUp += info.up8 * frac; st.steepDn += info.dn8 * frac; st.veryUp += info.up12 * frac; st.veryDn += info.dn12 * frac;
+      st.rise += info.rise * frac; st.fall += info.fall * frac; st.sharp += (info.sharp + info.hairpin) * frac;
+      if (info.up8 * frac > 1) st.maxUp = Math.max(st.maxUp, info.maxUp);
+      if (info.dn8 * frac > 1) st.maxDn = Math.max(st.maxDn, info.maxDn);
+      if (/residential|living|unclassified/.test(info.cls)) st.residentialM += len;
+      if (/motorway|trunk|primary/.test(info.cls)) st.arterialM += len;
+      steps.push([d, d + len, info.cls, G.names[S.eName[e]] || '', G.names[S.eRef[e]] || '']);
+      if (len > 0) gSegs.push(segStat(G, a, frac, d, d + len));
+      d += len;
+      if (i < arcs.length - 1) {
+        const b = arcs[i + 1];
+        transition(G, P, a, b, tr);
+        st.time += tr.t; st.risk += tr.r;
+        const h = info.head;
+        const jn = junctionAt(G, a, b, d);
+        if (jn) gJunctions.push(jn);
+        const ctrl = S.vCtrl[h];
+        const turning = Math.abs(tr.turn) >= 35 && !(S.eFlags[e] & 16 && S.eFlags[b >> 1] & 16);
+        if (ctrl === 1) st.signals++;
+        if ((ctrl || G.deg[h] >= 3) && Math.abs(P.gArr[a]) >= HILL_PCT) { st.hillJunctions++; if (ctrl === 1 || ctrl === 2) st.hillStops++; }
+        if (turning && G.deg[h] >= 3) { if (tr.turn < 0) st.turnsL++; else st.turnsR++; }
+        nodes.push({ c: [G.lon[h], G.lat[h]], d, ctrl, deg: G.deg[h], turn: Math.round(tr.turn), turning: turning && G.deg[h] >= 3, grade: P.gArr[a], name: G.names[S.eName[b >> 1]] || G.names[S.eRef[b >> 1]] || '', round: !!(S.eFlags[b >> 1] & 16), roundIn: !(S.eFlags[e] & 16) && !!(S.eFlags[b >> 1] & 16) });
+      }
+    }
+    const segs = gSegs.map(({ a, ...x }) => x);
+    return { coords, distance: d, steps, nodes, stats: st, graph: { segs, junctions: gJunctions, cover: coverOf(segs), matchedM: d, totalM: d } };
+  }
+
+  /** Çoklu çizgiyi uzunluk oranına göre [f0, f1] aralığına kırp */
+  function cut(c, f0, f1) {
+    if (f0 <= 0 && f1 >= 1) return c;
+    const L = [0];
+    for (let i = 1; i < c.length; i++) L.push(L[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], (c[i][1] - c[i - 1][1]) * 1.3));
+    const tot = L[L.length - 1] || 1;
+    const at = (f) => {
+      const d = f * tot;
+      let i = 0;
+      while (i < L.length - 2 && L[i + 1] < d) i++;
+      const t = Math.max(0, Math.min(1, (d - L[i]) / (L[i + 1] - L[i] || 1)));
+      return [i, [c[i][0] + (c[i + 1][0] - c[i][0]) * t, c[i][1] + (c[i + 1][1] - c[i][1]) * t]];
+    };
+    const [i0, p0] = at(f0), [i1, p1] = at(f1);
+    return [p0, ...c.slice(i0 + 1, i1 + 1), p1];
+  }
+
+  const sameArcs = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
+
+  /**
+   * a, b: [lon,lat]. opts: { K (risk katsayıları), levels:[{key,label,w}], maxRatio (en hızlıya göre süre sınırı) }
+   * Dönen: { fastest, levels:[{key,label,w,wUsed,same,route}], ms, snap }
+   */
+  function routeLevels(G, a, b, { K, levels = [], maxRatio = 1.4 } = {}) {
+    const t0 = Date.now();
+    const src = snap(G, a), dst = snap(G, b);
+    if (!src || !dst) return { error: !src ? 'Başlangıç noktası yerel yol ağına oturtulamadı' : 'Varış noktası yerel yol ağına oturtulamadı' };
+    const P = prepare(G, K);
+    const fp = search(G, P, src, dst, 0);
+    if (!fp) return { error: 'Yerel ağda rota bulunamadı' };
+    const fastest = describe(G, P, fp, src, dst);
+    const out = [];
+    let settled = fp.settled;
+    // Seviyeler artan ağırlıkla; süre sınırını aşan seviyede ağırlık, önceki kabul edilen ağırlık ile
+    // istenen arasında ikiye bölmeyle aranır (üst seviye hiçbir zaman alttakinden daha az temkinli olmaz).
+    let prev = { w: 0, path: fp, res: fastest };
+    const limit = fastest.stats.time * maxRatio;
+    const tryW = (w) => {
+      const p = search(G, P, src, dst, w);
+      if (!p) return null;
+      settled += p.settled;
+      const r = describe(G, P, p, src, dst);
+      return r.stats.time <= limit ? { w, path: p, res: r } : null;
+    };
+    for (const lv of [...levels].sort((x, y) => x.w - y.w)) {
+      let acc = lv.w > prev.w ? tryW(lv.w) : null;
+      if (!acc && lv.w > prev.w) {
+        let lo = prev.w, hi = lv.w;
+        for (let k = 0; k < 4; k++) {
+          const mid = (lo + hi) / 2;
+          const r = tryW(mid);
+          if (r) { acc = r; lo = mid; } else hi = mid;
+        }
+      }
+      if (!acc) acc = prev;
+      prev = acc;
+      let { w, path, res } = acc;
+      const same = sameArcs(path.arcs, fp.arcs) ? 'fastest' : out.find((o) => sameArcs(o.arcs, path.arcs))?.key || null;
+      out.push({ key: lv.key, label: lv.label, w: lv.w, wUsed: w, same, arcs: path.arcs, route: res });
+    }
+    return { fastest: { arcs: fp.arcs, route: fastest }, levels: out.map(({ arcs, ...r }) => r), ms: Date.now() - t0, settled, snap: [src.d, dst.d] };
+  }
+
+  // ---- grafik metrikleri (lib/risk.js tek doğruluk kaynağı) ------------------------------------
+  // Hem yerel rotalar (describe) hem OSRM rotaları (matchRoute) için aynı yardımcılarla üretilir:
+  //   segs:      [{d0, d1, up8, up12, dn8, dn12 (seyir yönünde metre), maxUp, maxDn, tunnel, bridge, cls, name}]
+  //   junctions: [{d, c, ctrl (1 ışık, 2 stop, 3 yol ver), deg, grade (varış eğimi, %), turn (°), turning, name}]
+  //   cover:     [[d0, d1], ...] grafiğe oturan kesimler (rota başından metre)
+  function segStat(G, a, frac, d0, d1) {
+    const i = arcInfo(G, a), e = a >> 1;
+    return {
+      d0, d1, a,
+      up8: i.up8 * frac, up12: i.up12 * frac, dn8: i.dn8 * frac, dn12: i.dn12 * frac,
+      maxUp: i.up8 * frac > 1 ? i.maxUp : 0, maxDn: i.dn8 * frac > 1 ? i.maxDn : 0,
+      tunnel: !!(i.flags & 4), bridge: !!(i.flags & 8), cls: i.cls, name: G.names[G.S.eName[e]] || G.names[G.S.eRef[e]] || '',
+    };
+  }
+  function junctionAt(G, a, b, d) {
+    const ea = a >> 1, eb = b >> 1, S = G.S;
+    const h = arcDir(a) ? G.eu[ea] : G.ev[ea];
+    const bIn = arcDir(a) ? ((S.eB0[ea] * 360) / 256 + 180) % 360 : (S.eB1[ea] * 360) / 256;
+    const bOut = arcDir(b) ? ((S.eB1[eb] * 360) / 256 + 180) % 360 : (S.eB0[eb] * 360) / 256;
+    let t = bOut - bIn; t = ((t + 540) % 360) - 180;
+    const round = S.eFlags[ea] & 16 && S.eFlags[eb] & 16;
+    const ctrl = S.vCtrl[h], deg = G.deg[h];
+    if (!ctrl && deg < 3) return null; // ara düğüm (kavşak değil)
+    const grade = arcDir(a) ? -S.eG0[ea] / 4 : S.eG1[ea] / 4;
+    return { d, c: [G.lon[h], G.lat[h]], ctrl, deg, grade, turn: Math.round(t), turning: Math.abs(t) >= 35 && !round && deg >= 3, name: G.names[S.eName[eb]] || G.names[S.eRef[eb]] || '' };
+  }
+  function coverOf(segs) {
+    const out = [];
+    for (const s of segs) {
+      const l = out[out.length - 1];
+      if (l && s.d0 - l[1] < 1) l[1] = Math.max(l[1], s.d1); else out.push([s.d0, s.d1]);
+    }
+    return out;
+  }
+
+  /** Eşleme için ince segment ızgarası (40 m hücre, metre izdüşümü) */
+  function buildSegIndex(G) {
+    const cell = 40, buckets = new Map();
+    const segs = [];
+    const eLenP = new Float64Array(G.E);
+    for (let e = 0; e < G.E; e++) {
+      const c = edgeCoords(G, e);
+      let acc = 0;
+      for (let k = 0; k < c.length - 1; k++) {
+        const ax = c[k][0] * G.kx, ay = c[k][1] * G.ky, bx = c[k + 1][0] * G.kx, by = c[k + 1][1] * G.ky;
+        const L = Math.hypot(bx - ax, by - ay);
+        const id = segs.length;
+        segs.push([e, ax, ay, bx, by, acc, L]);
+        acc += L;
+        const x0 = Math.floor(Math.min(ax, bx) / cell), x1 = Math.floor(Math.max(ax, bx) / cell);
+        const y0 = Math.floor(Math.min(ay, by) / cell), y1 = Math.floor(Math.max(ay, by) / cell);
+        for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) {
+          const key = gx * 100003 + gy;
+          let b = buckets.get(key);
+          if (!b) buckets.set(key, (b = []));
+          b.push(id);
+        }
+      }
+      eLenP[e] = acc;
+    }
+    G.segIdx = { cell, buckets, segs, eLenP };
+  }
+
+  const hav = (p, q) => {
+    const dLat = (q[1] - p[1]) * D2R, dLon = (q[0] - p[0]) * D2R;
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(p[1] * D2R) * Math.cos(q[1] * D2R) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(s));
+  };
+  const angDiff = (x, y) => { const d = Math.abs(x - y) % 360; return d > 180 ? 360 - d : d; };
+
+  /**
+   * Map-matching: rota koordinatlarını (ör. OSRM) grafiğin yaylarına oturtur (HMM benzeri Viterbi).
+   * Örnek adımı 12 m; aday = 25 m içindeki, yönü (±50°) ve tek yön kuralı uyan yaylar; geçiş = aynı yayda ilerleme
+   * ya da en fazla 5 yaylık bağlantı (kısa kavşak kolları). Bağlanamayan kısımlar eşlenmemiş kalır (cover dışında).
+   * Dönen: { segs, junctions, cover, matchedM, totalM }
+   */
+  function matchRoute(G, coords, { step = 12, radius = 25 } = {}) {
+    if (!G.segIdx) buildSegIndex(G);
+    const { cell, buckets, segs, eLenP } = G.segIdx;
+    const S = G.S;
+    // 1) yeniden örnekleme (haversine; lib/geo.js resample ile aynı mesafe ölçüsü)
+    const cum = [0];
+    for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + hav(coords[i - 1], coords[i]));
+    const total = cum[cum.length - 1];
+    const pts = [];
+    let j = 0;
+    const at = (d) => {
+      while (j < cum.length - 2 && cum[j + 1] < d) j++;
+      const L = cum[j + 1] - cum[j] || 1, t = Math.max(0, Math.min(1, (d - cum[j]) / L));
+      return [coords[j][0] + (coords[j + 1][0] - coords[j][0]) * t, coords[j][1] + (coords[j + 1][1] - coords[j][1]) * t];
+    };
+    for (let d = 0; d < total; d += step) pts.push({ d, c: at(d) });
+    pts.push({ d: total, c: coords[coords.length - 1] });
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[Math.max(0, i - 1)].c, q = pts[Math.min(pts.length - 1, i + 1)].c;
+      const dx = (q[0] - p[0]) * G.kx, dy = (q[1] - p[1]) * G.ky;
+      pts[i].h = (Math.atan2(dx, dy) / D2R + 360) % 360;
+    }
+    // 2) adaylar
+    const arcLen = (a) => S.eLen[a >> 1];
+    for (const p of pts) {
+      const px = p.c[0] * G.kx, py = p.c[1] * G.ky;
+      const gx = Math.floor(px / cell), gy = Math.floor(py / cell);
+      const best = new Map(); // yay -> aday
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        for (const id of buckets.get((gx + dx) * 100003 + gy + dy) || []) {
+          const [e, ax, ay, bx, by, acc, L] = segs[id];
+          const L2 = L * L || 1e-9;
+          const tt = Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / L2));
+          const dist = Math.hypot(ax + tt * (bx - ax) - px, ay + tt * (by - ay) - py);
+          if (dist > radius) continue;
+          const sb = (Math.atan2(bx - ax, by - ay) / D2R + 360) % 360;
+          const tf = eLenP[e] > 0 ? (acc + tt * L) / eLenP[e] : 0;
+          for (const fw of [true, false]) {
+            if (!(S.eFlags[e] & (fw ? 1 : 2))) continue;
+            const ang = angDiff(p.h, fw ? sb : sb + 180);
+            if (ang > 50 && L > 3) continue;
+            const a = fw ? 2 * e : 2 * e + 1;
+            const em = (dist * dist) / 60 + ang / 25;
+            const prev = best.get(a);
+            if (!prev || em < prev.em) best.set(a, { a, t: fw ? tf : 1 - tf, em });
+          }
+        }
+      }
+      p.cands = [...best.values()].sort((x, y) => x.em - y.em).slice(0, 8);
+    }
+    // 3) Viterbi
+    const reach = (a, budget) => { // a'nın varış düğümünden erişilen yaylar: yay -> {dist (yay başına), path}
+      const out = new Map();
+      const h0 = arcDir(a) ? G.eu[a >> 1] : G.ev[a >> 1];
+      let frontier = [{ h: h0, dist: 0, path: [] }];
+      for (let depth = 0; depth < 6 && frontier.length; depth++) {
+        const next = [];
+        for (const f of frontier) {
+          for (let i = G.firstOut[f.h]; i < G.firstOut[f.h + 1]; i++) {
+            const b = G.outArc[i];
+            if (out.has(b) && out.get(b).dist <= f.dist) continue;
+            out.set(b, { dist: f.dist, path: f.path });
+            const nd = f.dist + arcLen(b);
+            if (nd <= budget && depth < 5) next.push({ h: arcDir(b) ? G.eu[b >> 1] : G.ev[b >> 1], dist: nd, path: [...f.path, b] });
+          }
+        }
+        frontier = next;
+      }
+      return out;
+    };
+    let prev = null;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      for (const c of p.cands) { c.cost = Infinity; c.from = -1; c.via = null; }
+      if (prev && prev.cands.length) {
+        const dd = p.d - prev.d;
+        prev.cands.forEach((pc, k) => {
+          if (!isFinite(pc.cost)) return;
+          const lenA = arcLen(pc.a);
+          let R2 = null;
+          for (const c of p.cands) {
+            let g = null, via = null;
+            if (c.a === pc.a && c.t >= pc.t - 0.02) g = (c.t - pc.t) * lenA;
+            else {
+              R2 ??= reach(pc.a, dd + 40);
+              const r = R2.get(c.a);
+              if (r) { g = (1 - pc.t) * lenA + r.dist + c.t * arcLen(c.a); via = r.path; }
+            }
+            if (g == null) continue;
+            const cost = pc.cost + c.em + Math.abs(g - dd) / 3 + (via ? via.length * 0.5 : 0);
+            if (cost < c.cost) { c.cost = cost; c.from = k; c.via = via; }
+          }
+        });
+      }
+      if (!p.cands.some((c) => isFinite(c.cost))) { // kopukluk: yeni koşu başlat
+        p.brk = true;
+        for (const c of p.cands) { c.cost = c.em; c.from = -1; c.via = null; }
+      }
+      prev = p;
+    }
+    // 4) geri izleme
+    const chosen = new Array(pts.length).fill(null);
+    let k = -1;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      if (k < 0 || !p.cands[k]) {
+        k = -1;
+        let bc = Infinity;
+        p.cands.forEach((c, n) => { if (c.cost < bc) { bc = c.cost; k = n; } });
+        if (k < 0) continue;
+      }
+      chosen[i] = p.cands[k];
+      k = p.cands[k].from;
+    }
+    // 5) segmentler ve kavşaklar
+    const outSegs = [], junctions = [];
+    let cur = null; // {a, f0 (yay oranı), d0}
+    const close = (f1, d1) => { if (cur && d1 > cur.d0) { const fr = Math.max(0, f1 - cur.f0); outSegs.push(segStat(G, cur.a, fr, cur.d0, d1)); } cur = null; };
+    for (let i = 0; i < pts.length; i++) {
+      const c = chosen[i], p = pts[i];
+      if (!c) { if (cur) close(chosen[i - 1].t, pts[i - 1].d); continue; }
+      const linked = cur && i > 0 && chosen[i - 1] && !p.brk && c.from >= 0;
+      if (!linked) { if (cur) close(chosen[i - 1]?.t ?? cur.f0, pts[i - 1].d); cur = { a: c.a, f0: c.t, d0: p.d }; continue; }
+      if (c.a === cur.a && !c.via) continue;
+      // yay değişti: pc.a -> via... -> c.a
+      const pc = chosen[i - 1];
+      const chain = [pc.a, ...(c.via || []), c.a];
+      const lens = [(1 - pc.t) * arcLen(pc.a), ...(c.via || []).map(arcLen)];
+      const tot = lens.reduce((x, y) => x + y, 0) + c.t * arcLen(c.a);
+      const span = p.d - pts[i - 1].d;
+      const scale = tot > 0 ? span / tot : 0;
+      let d = pts[i - 1].d;
+      for (let n = 0; n < chain.length - 1; n++) {
+        d += lens[n] * scale;
+        close(1, d);
+        const jn = junctionAt(G, chain[n], chain[n + 1], d);
+        if (jn) junctions.push(jn);
+        cur = { a: chain[n + 1], f0: 0, d0: d };
+      }
+    }
+    if (cur) close(chosen[pts.length - 1]?.t ?? 1, total);
+    const cover = coverOf(outSegs);
+    return { segs: outSegs.map(({ a, ...s }) => s), junctions, cover, matchedM: cover.reduce((x, [a, b]) => x + b - a, 0), totalM: total };
+  }
+
+  function info(G) { return { V: G.V, E: G.E, bbox: G.meta.bbox, built: G.meta.built, attribution: G.meta.attribution, osm: G.meta.osm }; }
+
+  return { gunzip, decode, snap, routeLevels, matchRoute, edgeCoords, info, SEC_PER_RISK, CLASS_MULT };
+}
+
+/**
+ * Yönlendirici: mümkünse Web Worker'da (ana iş parçacığı kilitlenmez), değilse aynı iş parçacığında.
+ * load(arrayBuffer gzip|ham) -> Promise<info>; route(a, b, opts) -> Promise<routeLevels sonucu>
+ */
+function createRouter({ useWorker = true } = {}) {
+  const core = routerCore();
+  let G = null, worker = null, seq = 0;
+  const pending = new Map();
+  if (useWorker && typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+    try {
+      const src = `const core = (${routerCore.toString()})();
+let G = null;
+self.onmessage = async (ev) => {
+  const { id, cmd, buf, args } = ev.data;
+  try {
+    let res;
+    if (cmd === 'load') { G = core.decode(await core.gunzip(buf)); res = core.info(G); }
+    else if (cmd === 'route') res = core.routeLevels(G, ...args);
+    else if (cmd === 'match') res = args[0].map((c) => (c ? core.matchRoute(G, c) : null));
+    self.postMessage({ id, res });
+  } catch (e) { self.postMessage({ id, err: String((e && e.message) || e) }); }
+};`;
+      worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      worker.onmessage = (ev) => { const p = pending.get(ev.data.id); if (!p) return; pending.delete(ev.data.id); ev.data.err ? p.reject(new Error(ev.data.err)) : p.resolve(ev.data.res); };
+      worker.onerror = (ev) => { for (const p of pending.values()) p.reject(new Error(ev.message || 'worker hatası')); pending.clear(); worker = null; };
+    } catch { worker = null; }
+  }
+  const call = (cmd, payload) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); worker.postMessage({ id, cmd, ...payload }); });
+  let buffer = null;
+  return {
+    get inWorker() { return !!worker; },
+    async load(buf) {
+      buffer = buf;
+      if (worker) {
+        try { return await call('load', { buf }); } catch (e) { console.warn('Rota worker kullanılamadı, ana iş parçacığında devam:', e.message); worker?.terminate(); worker = null; }
+      }
+      G = core.decode(await core.gunzip(buffer));
+      return core.info(G);
+    },
+    async route(a, b, opts) {
+      if (worker) {
+        try { return await call('route', { args: [a, b, opts] }); } catch (e) {
+          console.warn('Rota worker hatası, ana iş parçacığında deneniyor:', e.message);
+          worker?.terminate(); worker = null;
+        }
+      }
+      if (!G) G = core.decode(await core.gunzip(buffer));
+      return core.routeLevels(G, a, b, opts);
+    },
+    /** Rota koordinat listelerini grafiğe eşle (map-matching). coordsList: [[[lon,lat],...], ...] -> [{segs, junctions, cover, ...}] */
+    async match(coordsList) {
+      if (worker) {
+        try { return await call('match', { args: [coordsList] }); } catch (e) {
+          console.warn('Rota worker hatası (eşleme), ana iş parçacığında deneniyor:', e.message);
+          worker?.terminate(); worker = null;
+        }
+      }
+      if (!G) G = core.decode(await core.gunzip(buffer));
+      return coordsList.map((c) => (c ? core.matchRoute(G, c) : null));
+    },
+    terminate() { worker?.terminate(); worker = null; },
+  };
+}
+
+return { routerCore, createRouter };
+})();
+
+// ---- lib/plan-local.js ----
+const __m_plan_local = (() => {
+// Ankara yerel rota motoru ile plan.js arasındaki köprü (Node + tarayıcı).
+// - Grafik dosyasını (web/ankara-graph.bin.gz) fetch ile yükler, ilerlemeyi bildirir, Cache API'ye kaydetmeyi dener.
+// - Hava (senaryo ya da canlı Open-Meteo) -> lib/risk.js hazards() -> yönlendirici risk katsayıları.
+// - Normal / Dikkatli / Çok dikkatli seviyelerinde rota üretir ve OSRM rota nesnesi biçiminde döndürür
+//   (coords, distance, duration, classes, maneuvers, intersections, roads, snap) ki lib/risk.js analyzeRoute
+//   ve explain() yerel rotalara da aynen uygulansın.
+// Bağlama: plan.js -> setLocalCandidates(localCandidates)  (bkz. docs/05-ankara-rota-motoru.md)
+const { createRouter } = __m_router_web;
+const { hazards, SCENARIOS } = __m_risk;
+const { forecasts, roadClass } = __m_providers;
+const ANKARA_BBOX = { s: 39.80, w: 32.60, n: 40.05, e: 33.05 };
+const GRAPH_VERSION = 1;
+const GRAPH_URL = `ankara-graph.bin.gz?v=${GRAPH_VERSION}`;
+const CACHE_NAME = 'havarota-graph';
+
+/** Seviyeler: w = risk ağırlığı (1 risk puanı = w x 90 s). Hava iyiyse risk 0 olduğundan hepsi en hızlıya iner. */
+const LOCAL_LEVELS = [
+  { key: 'normal', label: 'Normal', w: 0.3 },
+  { key: 'dikkatli', label: 'Dikkatli', w: 1 },
+  { key: 'cok-dikkatli', label: 'Çok dikkatli', w: 3 },
+];
+const MAX_RATIO = 1.4; // en hızlı yerel rotaya göre süre sınırı (plan.js şehir maxDetour ile aynı; görev sınırı 1,5)
+
+// risk.js COEF ile aynı katsayılar (orada dışa aktarılmıyor). Şiddet 1 iken; km / dik km / viraj / kavşak başına.
+const COEF = {
+  snow: { base: 0.3, steep: 4, up: 1.2, down: 0.8, curve: 0.4, hairpin: 1.5, junction: 1.0 },
+  ice: { base: 0.3, steep: 3, up: 0.8, down: 1.3, curve: 0.5, hairpin: 1.5, junction: 1.2 },
+  rain: { base: 0.2, steep: 0.5, up: 1, down: 1, curve: 0.6, hairpin: 1.5, junction: 0.1 },
+  hail: { base: 0.6, steep: 0, up: 1, down: 1, curve: 0.2, hairpin: 0.5, junction: 0 },
+  wind: { base: 0.2, steep: 0, up: 1, down: 1, curve: 0, hairpin: 0, junction: 0 },
+  fog: { base: 0.3, steep: 0, up: 1, down: 1, curve: 0.6, hairpin: 1, junction: 0 },
+};
+
+const inAnkara = (p) => p[1] >= ANKARA_BBOX.s && p[1] <= ANKARA_BBOX.n && p[0] >= ANKARA_BBOX.w && p[0] <= ANKARA_BBOX.e;
+
+/** Tehlike şiddetlerinden ({snow, ice, ...}) yönlendirici katsayıları */
+function routeCoefs(hz = {}) {
+  const K = { base: 0, steepUp: 0, steepDn: 0, curve: 0, hairpin: 0, junctionUp: 0, junctionDn: 0, bridge: 0, uturn: 0 };
+  for (const [key, sev] of Object.entries(hz)) {
+    const c = COEF[key];
+    if (!c || !(sev > 0)) continue;
+    K.base += sev * c.base;
+    K.steepUp += sev * c.steep * c.up;
+    K.steepDn += sev * c.steep * c.down;
+    K.curve += sev * c.curve;
+    K.hairpin += sev * c.hairpin;
+    K.junctionUp += sev * c.junction * c.up;
+    K.junctionDn += sev * c.junction * c.down;
+  }
+  // Köprü/viyadük tabliyesi zeminden önce donar (alttan soğur)
+  K.bridge = (hz.ice || 0) * 0.5;
+  return K;
+}
+
+const hourKey = (ms) => new Date(Math.floor(ms / 3600_000) * 3600_000).toISOString().slice(0, 13) + ':00';
+
+/** Senaryo ya da canlı tahminden (rota ortası, kalkış saati) hava kaydı */
+async function weatherFor(a, b, { scenario = 'live', departure = Date.now() } = {}) {
+  if (scenario !== 'live' && SCENARIOS[scenario]) return SCENARIOS[scenario];
+  const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const [f] = await forecasts([mid]);
+  const h = f?.hourly;
+  const kk = h ? h.time.indexOf(hourKey(departure)) : -1;
+  if (kk < 0) return null;
+  const o = Object.fromEntries(Object.keys(h).filter((x) => x !== 'time').map((x) => [x, h[x][kk]]));
+  let p48 = 0;
+  for (let j = Math.max(0, kk - 48); j < kk; j++) p48 += h.precipitation?.[j] ?? 0;
+  o.precip48 = +p48.toFixed(1);
+  return o;
+}
+
+// ---- grafik yükleme ----------------------------------------------------------------------
+let router = null, loading = null, graphInfo = null;
+const cfg = { url: GRAPH_URL, useWorker: true, onProgress: null };
+
+/** Yükleme ayarları: url (web/ altına göre), useWorker, onProgress(bytesLoaded, total) */
+function configureLocalGraph(opts = {}) { Object.assign(cfg, opts); }
+const localGraphInfo = () => graphInfo;
+
+async function fetchBytes(url, onProgress) {
+  let cache = null;
+  try {
+    if (typeof caches !== 'undefined') {
+      cache = await caches.open(CACHE_NAME);
+      const hit = await cache.match(url);
+      if (hit) { const buf = await hit.arrayBuffer(); onProgress?.(buf.byteLength, buf.byteLength); return buf; }
+    }
+  } catch { cache = null; }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Grafik indirilemedi (${res.status})`);
+  const total = Number(res.headers.get('content-length')) || 0;
+  let buf;
+  if (res.body?.getReader && onProgress) {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.byteLength;
+      onProgress(got, Math.max(total, got));
+    }
+    const u8 = new Uint8Array(got);
+    let o = 0;
+    for (const c of chunks) { u8.set(c, o); o += c.byteLength; }
+    buf = u8.buffer;
+  } else {
+    buf = await res.arrayBuffer();
+    onProgress?.(buf.byteLength, buf.byteLength);
+  }
+  try {
+    if (cache) {
+      // eski sürümleri temizle, yenisini yaz
+      for (const k of await cache.keys()) if (!k.url.endsWith(url.replace(/^\.?\//, ''))) await cache.delete(k);
+      await cache.put(url, new Response(buf.slice(0), { headers: { 'content-type': 'application/octet-stream' } }));
+    }
+  } catch { /* kota/özel mod: sessizce geç */ }
+  return buf;
+}
+
+/**
+ * Grafiği yükle (bir kez). buffer verilirse (Node testleri) indirme yapılmaz.
+ * onProgress(bytesLoaded, total) indirme ilerlemesi. Dönen: { V, E, bbox, built, attribution, inWorker }
+ */
+function loadAnkaraGraph({ url = cfg.url, buffer = null, onProgress = cfg.onProgress, useWorker = cfg.useWorker } = {}) {
+  if (loading) return loading;
+  loading = (async () => {
+    const buf = buffer ?? (await fetchBytes(url, onProgress));
+    const r = createRouter({ useWorker });
+    const info = await r.load(buf);
+    router = r;
+    graphInfo = { ...info, inWorker: r.inWorker, bytes: buf.byteLength };
+    return graphInfo;
+  })();
+  loading.catch(() => { loading = null; });
+  return loading;
+}
+
+// ---- rota nesnesine çevirme ----------------------------------------------------------------
+const FALLBACK_CLASS = { motorway: 'otoyol', motorway_link: 'otoyol', trunk: 'bulvar', trunk_link: 'bulvar', primary: 'bulvar', primary_link: 'bulvar', secondary: 'cadde', secondary_link: 'cadde', tertiary: 'cadde', tertiary_link: 'cadde', unclassified: 'sokak', residential: 'sokak', living_street: 'sokak' };
+function modifierOf(turn) {
+  const a = Math.abs(turn);
+  if (a >= 150) return 'uturn';
+  const side = turn < 0 ? 'left' : 'right';
+  return a >= 110 ? `sharp ${side}` : a >= 60 ? side : `slight ${side}`;
+}
+
+function toRoute(r, k, meta) {
+  const classes = [];
+  for (const [d0, d1, cls, name, ref] of r.steps) {
+    let c = roadClass(ref, name);
+    if (c === 'diğer') c = FALLBACK_CLASS[cls] || 'diğer';
+    const label = name || (ref || '').split(';')[0] || '';
+    const last = classes[classes.length - 1];
+    if (last && last[2] === c && last[3] === label) last[1] = d1;
+    else classes.push([d0, d1, c, label]);
+  }
+  const maneuvers = [{ c: r.coords[0], type: 'depart', modifier: '', name: classes[0]?.[3] || '' }];
+  const intersections = [];
+  for (const n of r.nodes) {
+    if (n.roundIn) maneuvers.push({ c: n.c, type: 'roundabout', modifier: modifierOf(n.turn), name: n.name });
+    else if (n.turning) maneuvers.push({ c: n.c, type: 'turn', modifier: modifierOf(n.turn), name: n.name });
+    if (n.deg >= 3 || n.ctrl) intersections.push({ c: n.c, name: n.name, turn: n.turning, n: n.deg, signal: n.ctrl === 1, stop: n.ctrl === 2 });
+  }
+  maneuvers.push({ c: r.coords[r.coords.length - 1], type: 'arrive', modifier: '', name: classes[classes.length - 1]?.[3] || '' });
+  const len = new Map();
+  for (const [d0, d1, , name] of classes) if (name) len.set(name, (len.get(name) || 0) + d1 - d0);
+  const st = r.stats;
+  return {
+    distance: r.distance,
+    duration: st.time * k,
+    coords: r.coords,
+    snap: meta.snap,
+    classes,
+    maneuvers,
+    intersections,
+    roads: [...len].filter(([, d]) => d > 3000).sort((x, y) => y[1] - x[1]).slice(0, 5).map(([n]) => n),
+    source: 'yerel',
+    // grafikten eğim/kavşak/ışık metrikleri (risk.js şehir modunda bunları kullanır; OSRM rotaları graphMetrics ile eşlenir)
+    graph: r.graph,
+    local: {
+      ...meta.level,
+      rawDuration: Math.round(st.time), calib: +k.toFixed(3),
+      stats: {
+        steepUpM: Math.round(st.steepUp), steepDownM: Math.round(st.steepDn), veryUpM: Math.round(st.veryUp), veryDownM: Math.round(st.veryDn),
+        riseM: Math.round(st.rise), fallM: Math.round(st.fall), maxUpPct: +st.maxUp.toFixed(1), maxDownPct: +st.maxDn.toFixed(1),
+        signals: st.signals, hillStops: st.hillStops, hillJunctions: st.hillJunctions, turnsLeft: st.turnsL, turnsRight: st.turnsR,
+        residentialM: Math.round(st.residentialM), arterialM: Math.round(st.arterialM), risk: +st.risk.toFixed(2),
+      },
+    },
+  };
+}
+
+/**
+ * Yerel aday rotalar. a, b: [lon, lat]. ctx: { scenario, departure, refDuration (OSRM en hızlı süresi; kalibrasyon),
+ * levels (varsayılan LOCAL_LEVELS), includeFastest (varsayılan true) }.
+ * Ankara bbox dışında ya da grafik yüklenemezse [] döner (plan.js OSRM adaylarıyla devam eder).
+ * Dönen rotalar OSRM rota nesnesi biçiminde + {source:'yerel', local:{key,label,levels,w,wUsed,stats,...}}.
+ */
+async function localCandidates(a, b, { scenario = 'live', departure = Date.now(), refDuration = null, levels = LOCAL_LEVELS, includeFastest = true, level = null, onProgress } = {}) {
+  if (!inAnkara(a) || !inAnkara(b)) return [];
+  if (!router) { onProgress?.('Ankara yol ağı yükleniyor…'); await loadAnkaraGraph(); }
+  const w = await weatherFor(a, b, { scenario, departure }).catch(() => null);
+  const hz = hazards(w);
+  const K = routeCoefs(hz);
+  const res = await router.route(a, b, { K, levels, maxRatio: MAX_RATIO });
+  if (res.error) throw new Error(res.error);
+  const ft = res.fastest.route.stats.time;
+  const k = refDuration ? Math.max(0.5, Math.min(1.6, refDuration / Math.max(1, ft))) : 1;
+  const out = [];
+  const fastestLevel = { key: 'en-hizli', label: 'En hızlı (yerel)', levels: [], w: 0, wUsed: 0 };
+  const groups = new Map(); // aynı yolu veren seviyeleri birleştir
+  for (const lv of res.levels) {
+    const key = lv.same === 'fastest' ? 'en-hizli' : lv.same || lv.key;
+    if (!groups.has(key)) groups.set(key, { lv, labels: [] });
+    groups.get(key).labels.push(lv.label);
+  }
+  if (includeFastest || groups.has('en-hizli')) {
+    fastestLevel.levels = groups.get('en-hizli')?.labels || [];
+    out.push(toRoute(res.fastest.route, k, { snap: res.snap, level: fastestLevel }));
+  }
+  for (const [key, { lv, labels }] of groups) {
+    if (key === 'en-hizli') continue;
+    out.push(toRoute(lv.route, k, { snap: res.snap, level: { key: lv.key, label: labels.join(' / '), levels: labels, w: lv.w, wUsed: +lv.wUsed.toFixed(3) } }));
+  }
+  for (const r of out) r.local.hazards = hz;
+  // Kullanıcının seçtiği seviyenin rotası öncelikli aday (plan.js maxRoutes kesmesinden etkilenmesin)
+  const pick = level && out.findIndex((r) => r.local.key === level || r.local.levels.some((l) => levelKey(l) === level));
+  if (pick > 0) out.unshift(...out.splice(pick, 1));
+  out.ms = res.ms;
+  return out;
+}
+
+const levelKey = (label) => LOCAL_LEVELS.find((l) => l.label === label)?.key;
+
+/**
+ * Rotaları (ör. OSRM) Ankara grafiğine eşleyip eğim/kavşak/ışık metriklerini döndürür (lib/risk.js tek doğruluk kaynağı).
+ * routes: [{coords, graph?}] -> aynı sırada graph | null. Grafik yüklü değilse ya da rota bbox dışındaysa null.
+ * Yerel rotalar (graph zaten var) yeniden eşlenmez.
+ */
+async function graphMetrics(routes) {
+  if (!router) {
+    if (!loading) return routes.map((r) => r.graph || null);
+    try { await loading; } catch { return routes.map((r) => r.graph || null); }
+  }
+  const need = routes.map((r) => (!r.graph && r.coords?.length > 1 && inAnkara(r.coords[0]) && inAnkara(r.coords[r.coords.length - 1]) ? r.coords : null));
+  if (!need.some(Boolean)) return routes.map((r) => r.graph || null);
+  const res = await router.match(need);
+  return routes.map((r, i) => r.graph || res[i] || null);
+}
+
+return { ANKARA_BBOX, GRAPH_VERSION, GRAPH_URL, LOCAL_LEVELS, inAnkara, routeCoefs, weatherFor, configureLocalGraph, localGraphInfo, loadAnkaraGraph, localCandidates, graphMetrics };
+})();
+
 // ---- lib/plan.js ----
 const __m_plan = (() => {
 // Planlama: geocode -> aday rotalar -> risk analizi -> öneri + kalkış saati karşılaştırması.
@@ -1486,6 +2538,18 @@ const LIMITS = {
   sehir: { maxDetour: 1.4, maxRoutes: 8 },
 };
 
+// İsteğe bağlı ek aday üreteci (şehir modu): ör. lib/plan-local.js Ankara yerel rota motoru.
+// fn(a, b, { scenario, departure, refDuration, onProgress }) -> Promise<OSRM biçiminde rota[]>; bbox dışında [] döner.
+let localSource = null;
+function setLocalCandidates(fn) { localSource = typeof fn === 'function' ? fn : null; }
+// İsteğe bağlı grafik metrikleri (şehir modu): fn(routes) -> Promise<(graph|null)[]>, ör. lib/plan-local.js graphMetrics.
+// Bağlanırsa Ankara içindeki TÜM adaylar (OSRM dahil) grafiğe eşlenir ve risk.js eğim/kavşak/ışığı oradan okur.
+let graphSource = null;
+function setGraphMetrics(fn) { graphSource = typeof fn === 'function' ? fn : null; }
+
+// Temkin seviyeleri (lib/plan-local.js LOCAL_LEVELS ile aynı ağırlıklar): maliyet = süre + w x risk
+const CAUTION = { normal: 0.3, dikkatli: 1, 'cok-dikkatli': 3 };
+
 /** Rota üzerinde, başlangıçtan d metredeki nokta */
 function pointAt(coords, cum, d) {
   let j = 0;
@@ -1498,7 +2562,7 @@ function pointAt(coords, cum, d) {
  * Şehirlerarası: düz hattın iki yanına 8–60 km. Şehir: en hızlı rotanın %25/%50/%75 noktalarından
  * yola dik 400 m – 2,5 km (paralel caddeleri/vadi tabanını yakalamak için), 6 via.
  */
-async function candidateRoutes(a, b, onProgress) {
+async function candidateRoutes(a, b, onProgress, ctx = {}) {
   const base = await osrmRoute([a, b], { alternatives: true });
   const mode = base[0].distance < CITY_MAX_KM * 1000 ? 'sehir' : 'yol';
   const L = LIMITS[mode];
@@ -1526,10 +2590,16 @@ async function candidateRoutes(a, b, onProgress) {
   onProgress?.(`${vias.length + 1} aday rota isteniyor (OSRM, saniyede 1 istek)…`);
   // OSRM istekleri sağlayıcıda 1/sn ile sıraya giriyor
   const detours = await pmap(vias, (v) => osrmRoute([a, v, b]).then((r) => r[0]).catch(() => null), 2);
+  // Yerel motor (yokuştan kaçınan yeni rotalar üretir); hata olursa yalnız OSRM adaylarıyla devam
+  let local = [];
+  if (localSource && mode === 'sehir') {
+    try { local = (await localSource(a, b, { ...ctx, refDuration: base[0].duration, onProgress })) || []; }
+    catch (e) { console.warn('Yerel rota motoru kullanılamadı:', e.message); }
+  }
 
   const fastest = base[0].duration;
   const out = [];
-  for (const r of [...base, ...detours]) {
+  for (const r of [...base, ...local, ...detours]) {
     if (!r || r.duration > fastest * L.maxDetour) continue;
     // Via noktası çıkmaz yola düşüp "git-dön" yapan adayları ele
     if (r.snap?.length === 3 && doubledLength(r.coords, mode === 'sehir' ? 25 : 50, mode === 'sehir' ? 12 : 20, mode === 'sehir' ? 200 : 600) > Math.max(mode === 'sehir' ? 150 : 1500, r.distance * 0.01)) continue;
@@ -1538,7 +2608,14 @@ async function candidateRoutes(a, b, onProgress) {
     const dup = out.some((o) => overlapRatio(r.coords, o.coords, st, tol) > 0.95 && overlapRatio(o.coords, r.coords, st, tol) > 0.95);
     if (!dup) out.push(r);
   }
-  return { mode, routes: out.slice(0, L.maxRoutes) };
+  const routes = out.slice(0, L.maxRoutes);
+  if (graphSource && mode === 'sehir') {
+    try {
+      const g = await graphSource(routes);
+      routes.forEach((r, i) => { if (g?.[i]) r.graph = g[i]; });
+    } catch (e) { console.warn('Grafik eşlemesi yapılamadı, DEM ile devam:', e.message); }
+  }
+  return { mode, routes };
 }
 
 /** Google Maps yön linki: rotayı zorlamak için mesafeye göre eşit aralıklı ara noktalar */
@@ -1563,15 +2640,17 @@ function parseDeparture(dep) {
 }
 
 const riskLevel = (perKm) => (perKm < 0.3 ? 'düşük' : perKm < 1.5 ? 'orta' : perKm < 3.5 ? 'yüksek' : 'çok yüksek');
-const costOf = (r) => r.totalRisk + r.duration / 60 / MINUTES_PER_RISK;
+const costOf = (r, w = 1) => w * r.totalRisk + r.duration / 60 / MINUTES_PER_RISK;
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
 
 /**
  * from/to: metin ya da "enlem,boylam"; near: [lon,lat] adres arama yakınlığı (varsayılan Ankara);
  * onProgress: ilerleme mesajları (tarayıcı arayüzü için)
  */
-async function plan({ from, to, dep, scenario = 'live', near = ANKARA, onProgress } = {}) {
+async function plan({ from, to, dep, scenario = 'live', near = ANKARA, level = 'dikkatli', onProgress } = {}) {
   if (scenario !== 'live' && !SCENARIOS[scenario]) throw new HttpError(`Bilinmeyen senaryo: ${scenario}`, 400);
+  if (!CAUTION[level]) level = 'dikkatli';
+  const W = CAUTION[level];
   const departure = parseDeparture(dep);
   onProgress?.('Adresler aranıyor…');
   // Nominatim 1 istek/sn: sağlayıcıdaki kuyruk sıralı gönderir. Varış, başlangıca yakın sonuçlara öncelik verir.
@@ -1579,11 +2658,12 @@ async function plan({ from, to, dep, scenario = 'live', near = ANKARA, onProgres
   const B = await geocode(to, { near: A.c });
   if (haversine(A.c, B.c) < 300) throw new HttpError('Başlangıç ve varış noktası çok yakın (<300 m)', 400);
   onProgress?.('Rotalar hesaplanıyor…');
-  const { mode, routes } = await candidateRoutes(A.c, B.c, onProgress);
+  const { mode, routes } = await candidateRoutes(A.c, B.c, onProgress, { scenario, departure, level });
   onProgress?.(`${routes.length} rota için yükseklik profili ve hava tahmini…`);
   const analyzed = await pmap(routes, (r) => analyzeRoute(r, { departure, scenario, mode }), 2);
+  analyzed.forEach((r, i) => { r.source = routes[i].source || 'osrm'; r.local = routes[i].local || null; });
   const fastest = analyzed.reduce((x, y) => (y.duration < x.duration ? y : x));
-  for (const r of analyzed) r.cost = costOf(r);
+  for (const r of analyzed) r.cost = costOf(r, W);
   let best = analyzed.reduce((x, y) => (y.cost < x.cost ? y : x));
   // Histerezis: en hızlıdan sapmak için risk en az %10 (ve şehirde ≥1, yolda ≥10 puan) düşmeli.
   // DEM gürültüsüne dayalı küçük farklar yüzünden ara sokaklarda zikzak önerilmesini engeller.
@@ -1601,7 +2681,7 @@ async function plan({ from, to, dep, scenario = 'live', near = ANKARA, onProgres
       const t = departure + h * 3600_000;
       const res = h === 0 ? analyzed : await pmap(routes, (r) => analyzeRoute(r, { departure: t, scenario, mode }), 2);
       if (res.some((r) => r.missingWx > 0.5)) { opts.push({ offsetH: h, departure: t, available: false }); continue; }
-      const bestAt = res.reduce((x, y) => (costOf(y) < costOf(x) ? y : x));
+      const bestAt = res.reduce((x, y) => (costOf(y, W) < costOf(x, W) ? y : x));
       opts.push({
         offsetH: h, departure: t, available: true,
         bestRoute: analyzed.findIndex((r) => r.coords === bestAt.coords),
@@ -1623,7 +2703,7 @@ async function plan({ from, to, dep, scenario = 'live', near = ANKARA, onProgres
   }
 
   return {
-    from: A, to: B, departure, scenario, mode, modeLabel: MODES[mode].label,
+    from: A, to: B, departure, scenario, mode, modeLabel: MODES[mode].label, level,
     scenarioLabel: SCENARIOS[scenario]?.label ?? 'Canlı tahmin (Open-Meteo)',
     departures,
     routes: analyzed.map((r, i) => {
@@ -1649,25 +2729,33 @@ async function plan({ from, to, dep, scenario = 'live', near = ANKARA, onProgres
         ramps: [...(r.ramps || [])].sort((x, y) => y.max * y.len - x.max * x.len).slice(0, 3)
           .map((p) => ({ km: +(p.d0 / 1000).toFixed(2), len: p.len, max: p.max, dir: p.dir, very: p.very, name: p.name })),
         reasons: explain(r, fastest),
+        source: r.source, // 'osrm' | 'yerel'
+        // yerel motor seviyesi: {key, label ('Dikkatli / Çok dikkatli' gibi birleşik), levels[], stats{steepUpM, hillStops, ...}}
+        local: r.local && { key: r.local.key, label: r.local.label, levels: r.local.levels, stats: r.local.stats },
+        // eğim/kavşak metriklerinin kaynağı: grafiğe oturan oran (0..1); 0 = yalnız DEM
+        graphCover: r.terrain.graphCover,
         gmaps: gmapsLink(A.c, B.c, r.coords, mode),
         // [lat, lon, km] — istemci parçaları km'ye göre renklendirir
         line: line.map(([x, y, k]) => [+y.toFixed(5), +x.toFixed(5), +(cum[k] / 1000).toFixed(3)]),
         chunks: r.chunks,
         curvePoints: r.curvePoints.map((c) => ({ c: [+c.c[1].toFixed(5), +c.c[0].toFixed(5)], hairpin: c.hairpin, deg: c.deg })),
-        hillJunctions: r.hillJunctions.map((h) => ({ c: [+h.c[1].toFixed(5), +h.c[0].toFixed(5)], grade: h.grade, name: h.name, turn: h.turn, km: +(h.d / 1000).toFixed(2) })),
+        hillJunctions: r.hillJunctions.map((h) => ({ c: [+h.c[1].toFixed(5), +h.c[0].toFixed(5)], grade: h.grade, name: h.name, turn: h.turn, signal: !!(h.signal || h.stop), km: +(h.d / 1000).toFixed(2) })),
       };
     }),
   };
 }
 
-return { ANKARA, parseDeparture, plan };
+return { ANKARA, setLocalCandidates, setGraphMetrics, CAUTION, parseDeparture, plan };
 })();
 
 // ---- tarayıcı bağlantısı ----
 __m_providers.setDemSource(__m_dem_web.demElevations);
+__m_plan.setLocalCandidates(__m_plan_local.localCandidates);
+__m_plan.setGraphMetrics(__m_plan_local.graphMetrics);
 window.HavaRotaLocal = {
   plan: (opts) => __m_plan.plan(opts),
   conditions: (near, opts) => __m_risk.roadConditions(near, opts),
+  ankara: { load: (o) => __m_plan_local.loadAnkaraGraph(o), configure: (o) => __m_plan_local.configureLocalGraph(o), candidates: (a, b, o) => __m_plan_local.localCandidates(a, b, o), info: () => __m_plan_local.localGraphInfo(), levels: __m_plan_local.LOCAL_LEVELS, inBbox: (p) => __m_plan_local.inAnkara(p) },
   scenarios: () => ({ live: 'Canlı tahmin', ...Object.fromEntries(Object.entries(__m_risk.SCENARIOS).map(([k, v]) => [k, v.label])) }),
 };
 
@@ -1701,6 +2789,7 @@ const store = {
 let places = store.get('places', { home: '', work: '' });
 let recent = store.get('recent', []);
 let scenario = store.get('demo', 'live');
+let caution = store.get('caution', 'dikkatli'); // normal | dikkatli | cok-dikkatli
 
 /* ---------- tema ---------- */
 function themePref() { try { return localStorage.getItem('havarota.theme') || 'auto'; } catch { return 'auto'; } }
@@ -1748,6 +2837,23 @@ const api = {
     return data;
   },
 };
+
+/* ---------- Ankara yol ağı (yerel rota motoru; yalnız sunucusuz sürümde) ---------- */
+const ANK = LOCAL?.ankara || null;
+const graph = { state: ANK ? 'idle' : 'none', got: 0, total: 0 };
+const fmtMB = (b) => (b / 1048576).toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+function graphLabel() {
+  if (graph.state === 'ready') return 'Ankara yol ağı hazır';
+  return `Ankara yol ağı indiriliyor${graph.total ? ` ${fmtMB(graph.got)}/${fmtMB(graph.total)} MB` : ''}`;
+}
+// Tek yükleme sözü: plan sırasında motor kendisi yüklemeye başlasa da (aynı söz döner) durum buradan izlenir
+function loadGraph() {
+  if (!ANK || graph.p) return;
+  if (graph.state === 'idle') graph.state = 'loading';
+  graph.p = ANK.load().then((i) => { graph.state = 'ready'; graph.info = i; renderSteps(); })
+    .catch((e) => { graph.state = 'error'; console.warn('Ankara yol ağı yüklenemedi:', e.message); renderSteps(); });
+}
+if (ANK) ANK.configure({ onProgress: (got, total) => { graph.got = got; graph.total = total; loadGraph(); renderSteps(); } });
 
 /* ---------- konum ---------- */
 let userPos = null; // [lon, lat] — izin verildiyse
@@ -1874,6 +2980,8 @@ function openSettings(focusSel) {
   $('#scenario').value = scenario;
   const p = themePref();
   $('#themeSeg').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === p)));
+  $('#cautionSeg').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === caution)));
+  $('#graphNote').textContent = graph.state === 'ready' ? ' Ankara içinde yokuşları hesaba katan yerel rota motoru açık.' : '';
   const d = $('#settings');
   if (d.showModal) d.showModal(); else d.setAttribute('open', '');
   if (focusSel) setTimeout(() => $(focusSel).focus(), 50);
@@ -1884,6 +2992,11 @@ $('#themeSeg').addEventListener('click', (e) => {
   try { localStorage.setItem('havarota.theme', b.dataset.v); } catch {}
   $('#themeSeg').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   applyTheme();
+});
+$('#cautionSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  caution = b.dataset.v; store.set('caution', caution);
+  $('#cautionSeg').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
 });
 $('#settings').addEventListener('close', () => {
   if ($('#settings').returnValue !== 'save') return;
@@ -1921,12 +3034,20 @@ const STEPS = [
   ['Eğimler hesaplanıyor, hava kontrol ediliyor', /yükseklik|hava/i],
   ['Kalkış saatleri karşılaştırılıyor', /Kalkış/],
 ];
-let stepIdx = 0, fakeTimer = null;
-function setStep(i) {
-  stepIdx = Math.max(stepIdx, i);
-  $('#steps').innerHTML = STEPS.map(([t], k) => `<li class="${k < stepIdx ? 'done' : k === stepIdx ? 'on' : ''}"><span class="st">${k < stepIdx ? ico('check') : ''}</span>${esc(t)}${k === stepIdx ? '…' : ''}</li>`).join('');
+let stepIdx = 0, fakeTimer = null, showGraphStep = false;
+function setStep(i) { stepIdx = Math.max(stepIdx, i); renderSteps(); }
+function renderSteps() {
+  if ($('#loading').hidden) return;
+  const li = STEPS.map(([t], k) => `<li class="${k < stepIdx ? 'done' : k === stepIdx ? 'on' : ''}"><span class="st">${k < stepIdx ? ico('check') : ''}</span>${esc(t)}${k === stepIdx ? '…' : ''}</li>`);
+  // Ankara yol ağı ilk kullanımda arka planda iner (1,4 MB); bitene kadar ayrı adım olarak görünür
+  if (showGraphStep && graph.state !== 'error') {
+    const done = graph.state === 'ready';
+    li.splice(1, 0, `<li class="${done ? 'done' : 'on'}" id="graphStep"><span class="st">${done ? ico('check') : ''}</span>${esc(graphLabel())}${done ? '' : '…'}</li>`);
+  }
+  $('#steps').innerHTML = li.join('');
 }
 function onProgress(msg) {
+  if (/yol ağı/.test(msg)) { showGraphStep = graph.state !== 'ready'; loadGraph(); renderSteps(); return; }
   const k = STEPS.findIndex(([, re]) => re.test(msg));
   if (k >= 0) setStep(k);
 }
@@ -1936,7 +3057,7 @@ let state = null, selected = 0, lastQuery = null;
 async function run() {
   const to = $('#to').value.trim();
   if (!to) { $('#to').focus(); return; }
-  const q = { from: fromQuery(), to, dep: depValue(), scenario, near: userPos || KIZILAY };
+  const q = { from: fromQuery(), to, dep: depValue(), scenario, near: userPos || KIZILAY, level: caution };
   lastQuery = q;
   const url = new URLSearchParams({ to });
   if (customFrom) url.set('from', customFrom);
@@ -1945,9 +3066,12 @@ async function run() {
   history.replaceState(null, '', '?' + url);
   pushRecent(to);
   $('#go').disabled = true;
-  stepIdx = 0; setStep(0);
+  // Yol ağı henüz inmediyse (ya da iniyorsa) ilerleme listesinde göster
+  showGraphStep = !!ANK && graph.state !== 'ready' && (graph.state === 'loading' || ANK.inBbox(origin()));
+  if (showGraphStep) loadGraph();
   $('#loadTitle').textContent = `${to} için rota hazırlanıyor`;
   show('loading');
+  stepIdx = 0; setStep(0);
   layers.clearLayers();
   // server.js sürümünde ilerleme olayı yok: adımları tahmini sürelerle ilerlet
   if (!LOCAL) { let k = 0; fakeTimer = setInterval(() => setStep(Math.min(STEPS.length - 1, ++k)), 3500); }
@@ -2046,7 +3170,12 @@ function verdict(d) {
   const recN = mainName(rec);
   const dm = rec.durationMin - fast.durationMin;
   let title, sub = '';
-  if (rec !== fast) {
+  if (rec !== fast && rec.source === 'yerel' && city) {
+    // Yerel motorun (yokuş/ışık farkındalıklı) rotası: neden kaçındığımızı somut söyle
+    const ph = avoidPhrase(fast, rec), via = distinctName(rec, fast) || recN;
+    title = `${LEVEL_RANK[lvAll] ? 'Hava kötü: ' : ''}${ph}${ph.endsWith('yerine') ? ' ' : ', '}${via ? `${via} üzerinden` : 'önerilen yoldan'} git${dm > 0 ? `, +${dm} dk` : ''}.`;
+    sub = compareLine(fast, rec);
+  } else if (rec !== fast) {
     const fastRamp = (fast.ramps || []).find((p) => p.name && !(rec.roadNames || []).some(([n]) => n === p.name));
     const avoid = fastRamp ? `${fastRamp.name} ${fastRamp.dir === 'iniş' ? 'inişi' : 'yokuşu'}` : distinctName(fast, rec) || 'en hızlı yol';
     const via = distinctName(rec, fast) || recN;
@@ -2063,6 +3192,39 @@ function verdict(d) {
     else sub = wxSentence(rec) || (d.routes.length > 1 ? 'Diğer seçeneklerden daha az riskli; yine de dikkatli sür.' : 'Dikkatli sür, takip mesafesini artır.');
   }
   return { title, sub, lv: LEVEL_RANK[lv] >= LEVEL_RANK[lvAll] ? lv : lvAll, rec, fast };
+}
+
+// Bulunma + "-ki": "Dikmen Caddesi" -> "Dikmen Caddesi'ndeki"
+const locKi = (name) => locative(name) + 'ki';
+const sigs = (r) => (r.hillJunctions || []).filter((h) => h.signal);
+const steepM = (r) => (r.terrain?.rampUpM || 0) + (r.terrain?.rampDownM || 0);
+/** En hızlı rotada olup önerilende olmayan en somut tehlike: yokuştaki ışık > dik yokuş > yokuştaki kavşak */
+function avoidPhrase(fast, rec) {
+  const fs = sigs(fast), rs = sigs(rec);
+  if (fs.length > rs.length) {
+    const by = new Map();
+    for (const h of fs) if (h.name) by.set(h.name, (by.get(h.name) || 0) + 1);
+    const [name, k] = [...by].sort((x, y) => y[1] - x[1])[0] || [null, fs.length];
+    const n = name ? k : fs.length;
+    return `${name ? locKi(name) + ' ' : ''}${n > 1 ? `${n} yokuştaki ışıktan` : 'yokuştaki ışıktan'} kaçın`;
+  }
+  const ramp = (fast.ramps || []).find((p) => p.name && !(rec.roadNames || []).some(([x]) => x === p.name));
+  if (steepM(fast) - steepM(rec) >= 80 && ramp) return `${ramp.name} ${ramp.dir === 'iniş' ? 'inişinden' : 'yokuşundan'} kaçın`;
+  const dj = (fast.hillJunctions?.length || 0) - (rec.hillJunctions?.length || 0);
+  if (dj > 0) return `${dj > 1 ? `${dj} yokuştaki kavşaktan` : 'yokuştaki kavşaktan'} kaçın`;
+  return `${distinctName(fast, rec) || 'en hızlı yol'} yerine`;
+}
+/** "Yokuşta ışık 2 → 0 · dik kesim 456 → 431 m · risk %25 daha düşük" (iki rota da aynı ölçütle: Ankara yol ağı) */
+function compareLine(fast, rec) {
+  const bits = [];
+  const fs = sigs(fast).length, rs = sigs(rec).length;
+  if (fs !== rs) bits.push(`yokuşta ışık ${fs} → ${rs}`);
+  const fj = fast.hillJunctions?.length || 0, rj = rec.hillJunctions?.length || 0;
+  if (fj !== rj) bits.push(`yokuşta kavşak ${fj} → ${rj}`);
+  if (Math.abs(steepM(fast) - steepM(rec)) >= 20) bits.push(`dik kesim ${steepM(fast)} → ${steepM(rec)} m`);
+  const pct = Math.round((1 - rec.totalRisk / Math.max(0.1, fast.totalRisk)) * 100);
+  if (pct > 0) bits.push(`risk %${pct} daha düşük`);
+  return bits.length ? `En hızlı yola göre: ${bits.join(' · ')}.` : '';
 }
 
 function warnings(r, lv) {
@@ -2135,7 +3297,7 @@ function renderDetails() {
       <span class="sw" style="background:${routeColor(i)}"></span>
       <b>${i === 0 ? 'Önerilen' : `Rota ${i + 1}`}${x.fastest && i !== 0 ? ' · en hızlı' : ''}${mainName(x) ? ` · ${esc(mainName(x))}` : ''}</b>
       <span class="badge" title="Risk puanı ${fmtRisk(x.totalRisk)}">${rk[0].replace(' risk', '')}</span>
-      <span class="meta">${fmtDur(x.durationMin)} · ${fmtKm(x.distanceKm)}${i ? ` · ${dm > 0 ? '+' + dm : dm < 0 ? dm : '±0'} dk` : ''}</span>
+      <span class="meta">${fmtDur(x.durationMin)} · ${fmtKm(x.distanceKm)}${i ? ` · ${dm > 0 ? '+' + dm : dm < 0 ? dm : '±0'} dk` : ''}${d.mode === 'sehir' ? ` · yokuşta ışık ${sigs(x).length} · dik ${steepM(x)} m` : ''}<br>${x.source === 'yerel' ? `Yokuş farkındalıklı rota · ${esc(x.local?.label || '')}` : 'Standart rota (OSRM)'}</span>
     </button>`;
   }).join('');
   const legend = `<div class="block legend"><h3>HARİTA AÇIKLAMASI</h3>
@@ -2145,6 +3307,7 @@ function renderDetails() {
     ${d.routes.length > 1 ? `<div class="block"><h3>TÜM ROTALAR</h3><div class="rlist">${list}</div></div>` : ''}
     <div class="block"><h3>${selected === 0 ? 'ÖNERİLEN ROTA' : `ROTA ${selected + 1}`} · YÜKSEKLİK PROFİLİ</h3>${profileSVG(r)}</div>
     <div class="block"><h3>GEREKÇELER</h3><ul class="reasons">${r.reasons.map((x) => (x.startsWith('⚠') ? `<li class="w">${esc(x.replace(/^⚠\s*/, ''))}</li>` : `<li>${esc(x)}</li>`)).join('')}</ul>
+      ${r.graphCover ? `<p class="sub" style="margin-top:6px">Eğim, kavşak ve ışıklar Ankara yol ağından (rotanın %${Math.round(r.graphCover * 100)}'i); tüm rotalar aynı ölçütle karşılaştırıldı.</p>` : ''}
       ${selected !== 0 ? `<a class="ghost" style="margin-top:12px" href="${esc(r.gmaps)}" target="_blank" rel="noopener">${ico('nav')}Bu rotayla Google Maps</a>` : ''}</div>
     ${depTable(d)}
     ${legend}`;
@@ -2218,7 +3381,7 @@ function drawRoutes(fit) {
   }
   for (const h of r.hillJunctions || []) {
     layers.addLayer(L.marker(h.c, { icon: L.divIcon({ className: 'hj-icon', iconSize: [12, 11], iconAnchor: [6, 8] }), title: 'Yokuşta kavşak' })
-      .bindTooltip(`${esc(h.name || 'Kavşak')} · %${Math.abs(h.grade).toFixed(0)} ${h.grade > 0 ? 'yokuşta' : 'inişte'} kavşak${h.turn ? ' (dönüş)' : ''}`));
+      .bindTooltip(`${esc(h.name || 'Kavşak')} · %${Math.abs(h.grade).toFixed(0)} ${h.grade > 0 ? 'yokuşta' : 'inişte'} ${h.signal ? 'ışık/dur' : 'kavşak'}${h.turn ? ' (dönüş)' : ''}`));
   }
   layers.addLayer(L.marker([d.from.c[1], d.from.c[0]], { icon: L.divIcon({ className: 'me-dot', iconSize: [20, 20] }), title: 'Başlangıç' }).bindTooltip('Başlangıç: ' + esc(d.from.short || d.from.name)));
   layers.addLayer(L.marker([d.to.c[1], d.to.c[0]], { icon: L.divIcon({ className: 'dest-pin', iconSize: [30, 30], iconAnchor: [15, 30] }), title: 'Varış' }).bindTooltip('Varış: ' + esc(d.to.short || d.to.name)));
@@ -2243,6 +3406,8 @@ function drawRoutes(fit) {
   updateFromLabel(); showMe(); fitHome();
   if (q.get('to')) { $('#to').value = q.get('to'); syncClear(); run(); }
   loadConditions();
+  // Ankara'daysa yol ağını arka planda indir (ilk planı beklemesin); Cache API sayesinde sonraki açılışlarda inmez
+  if (ANK && ANK.inBbox(origin())) setTimeout(loadGraph, 300);
 })();
 window.addEventListener('resize', () => map.invalidateSize());
 </script>
