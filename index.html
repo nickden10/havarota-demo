@@ -146,6 +146,27 @@
   .recent button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .recent svg.i { color: var(--muted); }
 
+  /* Yazarken öneri listesi (otomatik tamamlama) — alanın altında, akış içinde */
+  .field { scroll-margin-top: calc(var(--safe-t) + 12px); }
+  .ac { background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-md); overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.16); }
+  .ac-list { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; max-height: 380px; }
+  .ac-list:empty { display: none; }
+  .ac-opt { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 14px; cursor: pointer; }
+  .ac-opt + .ac-opt { border-top: 1px solid var(--line); }
+  .ac-opt svg.i { width: 20px; height: 20px; color: var(--muted); }
+  .ac-opt.loc svg.i { color: var(--brand-2); }
+  .ac-opt .t { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+  .ac-opt b { font-size: 16px; font-weight: 650; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ac-opt small { font-size: 13px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ac-opt[aria-selected="true"], .ac-opt:active { background: var(--brand-soft); }
+  @media (hover: hover) { .ac-opt:hover { background: var(--surface-2); } .ac-opt[aria-selected="true"]:hover { background: var(--brand-soft); } }
+  .ac-foot { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 14px; font-size: 12px; color: var(--muted); }
+  .ac-list:not(:empty) + .ac-foot { border-top: 1px solid var(--line); }
+  .ac-msg { font-size: 14px; } .ac-msg.is-err { color: var(--warn); }
+  .ac-attr { margin-left: auto; white-space: nowrap; }
+  .ac-attr a { color: inherit; }
+  .ac-pad { padding-bottom: calc(var(--safe-b) + 70vh) !important; } /* klavye açıkken alanı ekranın üstüne kaydırabilmek için */
+
   /* Yükleniyor */
   .loading { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 18px 16px; }
   .loading h2 { margin: 0 0 12px; font-size: 20px; }
@@ -288,7 +309,7 @@
       </div>
       <label class="field">
         <svg class="i"><use href="#i-search"/></svg>
-        <input id="to" placeholder="Nereye?" enterkeyhint="go" aria-label="Nereye" autocapitalize="words" spellcheck="false">
+        <input id="to" placeholder="Nereye?" enterkeyhint="go" aria-label="Nereye" autocapitalize="words" spellcheck="false" autocomplete="off">
         <button type="button" class="clear" id="toClear" aria-label="Temizle" hidden><svg class="i"><use href="#i-x"/></svg></button>
       </label>
       <div class="chips">
@@ -762,7 +783,8 @@ const cache = new Map();
 
 // Host başına asgari istek aralığı (ms). Nominatim: en fazla 1 istek/sn (kullanım politikası).
 // router.project-osrm.org demo sunucusu da yoğun kullanım istemiyor; 1 istek/sn ile sınırlıyoruz.
-const MIN_GAP = { 'nominatim.openstreetmap.org': 1100, 'router.project-osrm.org': 1000 };
+// photon.komoot.io: otomatik tamamlama; istemcide 350 ms bekleme + önbellek var, yine de art arda istekleri seyreltiyoruz.
+const MIN_GAP = { 'nominatim.openstreetmap.org': 1100, 'router.project-osrm.org': 1000, 'photon.komoot.io': 300 };
 const nextSlot = new Map();
 async function throttle(host) {
   const gap = MIN_GAP[host];
@@ -822,8 +844,77 @@ async function pmap(items, fn, concurrency = 4) {
 }
 
 /**
+ * Türkçe katlama: büyük/küçük harf ve aksan farkını yok sayar ("Örencik Köyü" ~ "orencik koyu").
+ * Önbellek anahtarları ve son aramalar/Ev/İş eşleştirmesi için. Aynı kopya public/index.html içinde de var.
+ */
+function fold(s) {
+  return String(s ?? '').toLocaleLowerCase('tr').replace(/[ıöüşğçâîû]/g, (c) => FOLD_MAP[c]).replace(/\s+/g, ' ').trim();
+}
+const FOLD_MAP = { 'ı': 'i', 'ö': 'o', 'ü': 'u', 'ş': 's', 'ğ': 'g', 'ç': 'c', 'â': 'a', 'î': 'i', 'û': 'u' };
+
+// Türkiye (+ çok az komşu) kutusu: minLon,minLat,maxLon,maxLat
+const TR_BBOX = '25.6,35.8,44.9,42.2';
+const PHOTON = 'https://photon.komoot.io/api/';
+const SUGGEST_MAX = 60;
+const suggestCache = new Map(); // küçük LRU: katlanmış sorgu + yakınlık -> sonuç dizisi
+
+/** Photon özelliğinden görünen ad, alt satır ve tür */
+function photonPlace(f) {
+  const p = f.properties || {};
+  const street = p.street ? `${p.street}${p.housenumber ? ' ' + p.housenumber : ''}` : '';
+  const label = p.name || street || p.district || p.city || p.county || p.state || '';
+  const parts = [];
+  for (const x of [p.name ? street : '', p.locality, p.district, p.city || p.county, p.state]) {
+    if (x && x !== label && !parts.some((y) => fold(y) === fold(x))) parts.push(x);
+  }
+  const [lon, lat] = f.geometry?.coordinates || [];
+  return { label, sub: parts.join(', '), c: [Number(lon), Number(lat)], kind: p.osm_value || p.type || '', osm: p.osm_type && p.osm_id ? `${p.osm_type}${p.osm_id}` : '' };
+}
+
+/**
+ * Yazarken öneri (Photon, OSM tabanlı; eksik/yanlış kelimeye toleranslı). near=[lon,lat] yakın sonuçları öne alır.
+ * Döner: [{ label, sub, c: [lon, lat], kind, osm }]. signal: AbortSignal (eski istekleri iptal için).
+ */
+async function suggest(q, { near, signal, limit = 6 } = {}) {
+  const text = String(q ?? '').trim();
+  if (fold(text).length < 3) return [];
+  const key = `${fold(text)}|${near ? near.map((v) => v.toFixed(1)).join(',') : ''}|${limit}`;
+  const hit = suggestCache.get(key);
+  if (hit) { suggestCache.delete(key); suggestCache.set(key, hit); return hit; }
+  let url = `${PHOTON}?q=${encodeURIComponent(text)}&limit=${limit}&lang=default&bbox=${TR_BBOX}`;
+  if (near) url += `&lat=${near[1].toFixed(4)}&lon=${near[0].toFixed(4)}&location_bias_scale=0.3`;
+  await throttle('photon.komoot.io');
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+  const timeout = AbortSignal.timeout(8000);
+  const sig = signal ? (AbortSignal.any ? AbortSignal.any([signal, timeout]) : signal) : timeout;
+  const res = await fetch(url, { headers: HEADERS, signal: sig });
+  if (!res.ok) throw new HttpError(`photon.komoot.io ${res.status} ${res.statusText}`.trim(), res.status);
+  const data = await res.json();
+  const seen = new Set();
+  const out = [];
+  for (const f of data.features || []) {
+    const x = photonPlace(f);
+    if (!x.label || !Number.isFinite(x.c[0]) || !Number.isFinite(x.c[1])) continue;
+    const k = fold(x.label + '|' + x.sub);
+    if (seen.has(k)) continue; // aynı yerin düğüm + alan kopyaları
+    seen.add(k);
+    out.push(x);
+  }
+  suggestCache.set(key, out);
+  if (suggestCache.size > SUGGEST_MAX) suggestCache.delete(suggestCache.keys().next().value);
+  return out;
+}
+
+// Nominatim tüm kelimelerin eşleşmesini ister; bu genel kelimeler çoğu zaman OSM adında yoktur
+const GENERIC = new Set(['koyu', 'koy', 'mahallesi', 'mah', 'mh', 'mevkii', 'mevki', 'ankara']);
+const words = (q) => q.split(/[\s,]+/).filter(Boolean);
+const stripGeneric = (q) => words(q).filter((w) => !GENERIC.has(fold(w).replace(/\.$/, ''))).join(' ');
+
+/**
  * Adres arama. near=[lon,lat] verilirse ±0,35° kutuda sonuçlar öne alınır (sınırlamadan; ör. "Dikmen" → Ankara).
- * "39.91,32.85" veya "Bulunduğum yer (39.91, 32.85)" gibi koordinat girdileri doğrudan kabul edilir.
+ * "39.91,32.85" veya "Bulunduğum yer (39.91, 32.85)" gibi koordinat girdileri doğrudan kabul edilir
+ * (öneri listesinden seçilen yerler bu biçimde gelir; ikinci bir arama yapılmaz).
+ * Bulunamazsa: Photon (kelime toleranslı) → genel kelimeler ("Köyü", "Mahallesi", "Ankara"…) atılarak yeniden Nominatim.
  */
 async function geocode(q, { near } = {}) {
   const m = q.trim().match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\)?\s*$/) || q.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
@@ -833,18 +924,38 @@ async function geocode(q, { near } = {}) {
     const label = q.replace(/\(?\s*-?\d{1,2}\.\d+\s*,\s*-?\d{1,3}\.\d+\)?\s*$/, '').trim() || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
     return { name: label, short: label, c: [lon, lat] }; // "lat,lon"
   }
-  let base = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=tr&q=${encodeURIComponent(q.trim())}`;
+  const text = q.trim();
+  const r = await nominatim(text, near, true);
+  if (r) return r;
+  // Photon: "örencik kötü mezarlığı" gibi fazla/yanlış kelimeli girdilerde de en iyi eşleşmeyi bulur
+  try {
+    const [p] = await suggest(text, { near }); // arayüzdeki öneriyle aynı önbellek anahtarı
+    if (p) return { name: [p.label, p.sub].filter(Boolean).join(', '), short: p.label, c: p.c };
+  } catch (e) {
+    if (e?.name === 'AbortError') throw e;
+    console.warn('Photon araması başarısız:', e?.message || e);
+  }
+  const stripped = stripGeneric(text);
+  if (stripped && words(stripped).length < words(text).length) {
+    const r2 = await nominatim(stripped, near, false);
+    if (r2) return r2;
+  }
+  throw new HttpError(`Adres bulunamadı: ${q}`, 404);
+}
+
+async function nominatim(text, near, global) {
+  let base = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=tr&q=${encodeURIComponent(text)}`;
   if (near) base += `&viewbox=${(near[0] - 0.35).toFixed(3)},${(near[1] + 0.35).toFixed(3)},${(near[0] + 0.35).toFixed(3)},${(near[1] - 0.35).toFixed(3)}`;
-  // Önce Türkiye içinde ara, bulunamazsa genel ara
+  // Önce Türkiye içinde ara, bulunamazsa (global=true ise) genel ara
   let r = await getJSON(base + '&countrycodes=tr', { ttl: 24 * 3600_000 });
-  if (!r.length) r = await getJSON(base, { ttl: 24 * 3600_000 });
-  if (!r.length) throw new HttpError(`Adres bulunamadı: ${q}`, 404);
+  if (!r.length && global) r = await getJSON(base, { ttl: 24 * 3600_000 });
+  if (!r.length) return null;
   // "Düzce", "Gümüşhane" gibi aramalarda ilk sonuç çoğu zaman il sınırı (boundary) olur ve
   // koordinatı ilin geometrik merkezidir (dağda bir nokta). Yerleşim (place) sonucu varsa onu seç.
   const PLACE = ['city', 'town', 'village', 'suburb', 'municipality', 'hamlet', 'neighbourhood', 'quarter'];
   const wide = (x) => ['province', 'state', 'region', 'country', 'county'].includes(x.addresstype);
   const pick = wide(r[0]) ? r.find((x) => PLACE.includes(x.addresstype)) || r[0] : r[0];
-  return { name: pick.display_name, short: pick.name || q, c: [Number(pick.lon), Number(pick.lat)] };
+  return { name: pick.display_name, short: pick.name || text, c: [Number(pick.lon), Number(pick.lat)] };
 }
 
 /** Türkiye yol numaralandırmasından sınıf: O-4 otoyol, D100 devlet yolu, 33-53 il yolu; şehirde ada göre bulvar/cadde/sokak */
@@ -967,7 +1078,7 @@ async function forecasts(points) {
   return Promise.all(keys.map((k) => fcCache.get(k).p));
 }
 
-return { setDemSource, HttpError, pmap, geocode, roadClass, osrmRoute, elevations, forecasts };
+return { setDemSource, HttpError, pmap, fold, suggest, geocode, roadClass, osrmRoute, elevations, forecasts };
 })();
 
 // ---- lib/risk.js ----
@@ -2759,6 +2870,7 @@ __m_plan.setGraphMetrics(__m_plan_local.graphMetrics);
 window.HavaRotaLocal = {
   plan: (opts) => __m_plan.plan(opts),
   conditions: (near, opts) => __m_risk.roadConditions(near, opts),
+  suggest: (q, opts) => __m_providers.suggest(q, opts),
   ankara: { load: (o) => __m_plan_local.loadAnkaraGraph(o), configure: (o) => __m_plan_local.configureLocalGraph(o), candidates: (a, b, o) => __m_plan_local.localCandidates(a, b, o), info: () => __m_plan_local.localGraphInfo(), levels: __m_plan_local.LOCAL_LEVELS, inBbox: (p) => __m_plan_local.inAnkara(p) },
   scenarios: () => ({ live: 'Canlı tahmin', ...Object.fromEntries(Object.entries(__m_risk.SCENARIOS).map(([k, v]) => [k, v.label])) }),
 };
@@ -2830,6 +2942,8 @@ const fitPad = () => (isWide() ? { paddingTopLeft: [40, 40], paddingBottomRight:
 const LOCAL = window.HavaRotaLocal || null;
 const api = {
   scenarios: () => (LOCAL ? Promise.resolve(LOCAL.scenarios()) : fetch('/api/scenarios').then((r) => r.json())),
+  suggest: (q, near, signal) => (LOCAL?.suggest ? LOCAL.suggest(q, { near, signal })
+    : fetch(`/api/suggest?q=${encodeURIComponent(q)}&near=${near[1]},${near[0]}`, { signal }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error || r.statusText); return d; })),
   conditions: (pos, sc) => (LOCAL ? LOCAL.conditions(pos, { scenario: sc })
     : fetch(`/api/conditions?near=${pos[1]},${pos[0]}&scenario=${encodeURIComponent(sc)}`).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error || r.statusText); return d; })),
   plan: async (q, onProgress) => {
@@ -2861,15 +2975,15 @@ if (ANK) ANK.configure({ onProgress: (got, total) => { graph.got = got; graph.to
 
 /* ---------- konum ---------- */
 let userPos = null; // [lon, lat] — izin verildiyse
-let customFrom = null; // kullanıcı başlangıcı değiştirdiyse metin
+let customFrom = null; // kullanıcı başlangıcı değiştirdiyse { label, c } (c: öneriden seçildiyse [lon, lat])
 const origin = () => userPos || KIZILAY;
 function fromQuery() {
-  if (customFrom) return customFrom;
+  if (customFrom) return placeQuery(customFrom);
   const [lon, lat] = origin();
   return `${userPos ? 'Bulunduğum yer' : 'Kızılay'} (${lat.toFixed(5)}, ${lon.toFixed(5)})`;
 }
 function updateFromLabel() {
-  $('#fromLabel').textContent = customFrom || (userPos ? 'Bulunduğum yer' : 'Kızılay (varsayılan konum)');
+  $('#fromLabel').textContent = customFrom?.label || (userPos ? 'Bulunduğum yer' : 'Kızılay (varsayılan konum)');
 }
 function showMe() {
   const [lon, lat] = origin();
@@ -2924,14 +3038,197 @@ function renderConditions(c) {
     ${hours ? `<div class="hours" aria-label="Önümüzdeki saatler">${hours}</div>` : ''}`;
 }
 
+/* ---------- yer yardımcıları ---------- */
+// Türkçe katlama (lib/providers.js fold() ile aynı): "Örencik KÖYÜ" ~ "orencik koyu"
+const FOLD_MAP = { 'ı': 'i', 'ö': 'o', 'ü': 'u', 'ş': 's', 'ğ': 'g', 'ç': 'c', 'â': 'a', 'î': 'i', 'û': 'u' };
+const fold = (s) => String(s ?? '').toLocaleLowerCase('tr').replace(/[ıöüşğçâîû]/g, (c) => FOLD_MAP[c]).replace(/\s+/g, ' ').trim();
+// Kayıtlı yer: eski sürümde düz metin, yenide { label, c: [lon, lat] } (koordinat varsa ikinci arama yapılmaz)
+const placeLabel = (p) => (typeof p === 'string' ? p : p?.label || '');
+const placeC = (p) => (p && typeof p === 'object' && Array.isArray(p.c) && p.c.length === 2 && p.c.every(Number.isFinite) ? p.c : null);
+// geocode() "Ad (enlem, boylam)" biçimini doğrudan koordinat olarak okur
+const placeQuery = (p) => { const l = placeLabel(p), c = placeC(p); return c ? `${l || 'Seçilen yer'} (${c[1].toFixed(6)}, ${c[0].toFixed(6)})` : l; };
+function parsePlace(s) {
+  const t = String(s || '').trim();
+  const m = t.match(/^(.*?)\s*\(\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*\)$/);
+  return m ? { label: m[1] || `${m[2]}, ${m[3]}`, c: [Number(m[3]), Number(m[2])] } : { label: t, c: null };
+}
+// Alandaki metin seçilen öneriyle hâlâ aynıysa koordinatlı yer; kullanıcı değiştirdiyse yalnız metin
+function inputPlace(input) {
+  const v = input.value.trim(), p = input._place;
+  return { label: v, c: p && placeC(p) && fold(p.label) === fold(v) ? p.c : null };
+}
+function setInputPlace(input, p) {
+  input.value = placeLabel(p);
+  input._place = placeC(p) ? { label: placeLabel(p), c: placeC(p) } : null;
+}
+
+/* ---------- yazarken öneri (otomatik tamamlama) ---------- */
+// Tek bileşen: #to, #from ve Ayarlar'daki Ev/İş alanları. Liste alanın hemen altında akışın içinde durur
+// (bottom sheet/dialog tarafından kırpılmaz); dar ekranda alan yukarı kaydırılır ki iOS klavyesi listeyi örtmesin.
+const autocompletes = [];
+const closeAutocompletes = () => autocompletes.forEach((a) => a.close());
+function attachAutocomplete(input, { anchor = input.closest('.field'), useLocation = false, savedPlaces = false, near = origin, onPick } = {}) {
+  const uid = 'ac-' + input.id;
+  const box = document.createElement('div');
+  box.className = 'ac'; box.hidden = true;
+  box.innerHTML = `<div class="ac-list" role="listbox" id="${uid}-list" aria-label="Öneriler"></div>
+    <div class="ac-foot" role="status" aria-live="polite"><span class="ac-msg"></span><span class="sr ac-count"></span><span class="ac-attr" hidden>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Photon</span></div>`;
+  anchor.after(box);
+  const list = box.querySelector('.ac-list'), foot = box.querySelector('.ac-foot'), msgEl = box.querySelector('.ac-msg'), countEl = box.querySelector('.ac-count'), attr = box.querySelector('.ac-attr');
+  Object.entries({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': list.id, autocomplete: 'off', autocorrect: 'off' }).forEach(([k, v]) => input.setAttribute(k, v));
+  const padHost = input.closest('.dlg') || $('#sheet');
+  let items = [], active = -1, timer = 0, ctrl = null, remote = null, open = false, pressing = false, note = '';
+
+  function fit() {
+    if (box.hidden) return;
+    const vv = window.visualViewport;
+    const bottom = vv ? vv.offsetTop + vv.height : innerHeight;
+    const avail = bottom - list.getBoundingClientRect().top - foot.offsetHeight - 12;
+    list.style.maxHeight = Math.max(144, Math.min(380, avail)) + 'px';
+  }
+  function reveal() {
+    if (!open || isWide()) return;
+    const vh = window.visualViewport ? visualViewport.height : innerHeight;
+    const top = anchor.getBoundingClientRect().top;
+    if (top < 0 || top > vh * 0.3) anchor.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    setTimeout(fit, 350);
+  }
+  function setOpen(v) {
+    if (open === v) return;
+    open = v;
+    padHost.classList.toggle('ac-pad', v && !isWide()); // klavye açıkken alanı üste kaydırabilmek için boşluk
+    if (v) setTimeout(reveal, 300); // klavye animasyonundan sonra
+    else { clearTimeout(timer); ctrl?.abort(); box.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); note = ''; }
+  }
+  function render() {
+    if (!open) return;
+    const q = input.value.trim(), fq = fold(q), long = fq.length >= 3;
+    const out = [];
+    if (useLocation && !long) out.push({ icon: 'locate', label: 'Konumumu kullan', sub: userPos ? 'Şu an bulunduğun yer' : 'Konum izni istenir', loc: true });
+    const seen = new Map(); // katlanmış ad -> koordinat (yinelenenleri ayıklamak için)
+    if (savedPlaces) for (const [k, name, icon] of [['home', 'Ev', 'home'], ['work', 'İş', 'work']]) {
+      const l = placeLabel(places[k]);
+      if (!l || !(!fq || fold(l).includes(fq) || fold(name).startsWith(fq))) continue;
+      seen.set(fold(l), placeC(places[k]));
+      out.push({ icon, label: name, sub: l, place: places[k] });
+    }
+    let nRecent = 0;
+    for (const r of recent) {
+      const f = fold(r?.to);
+      if (!f || seen.has(f) || (fq && !f.includes(fq))) continue;
+      seen.set(f, placeC(r));
+      out.push({ icon: 'history', label: r.to, sub: 'Son arama', place: { label: r.to, c: r.c || null } });
+      if (++nRecent >= (long ? 2 : 4)) break;
+    }
+    const rem = long && remote ? remote.items : [];
+    let nRemote = 0;
+    for (const s of rem) {
+      const k = fold(s.label);
+      // Aynı yer (aynı ad, ~300 m içinde) kayıtlı/son yerlerde koordinatıyla zaten varsa tekrar gösterme
+      const sc = seen.get(k);
+      if (sc && Math.abs(sc[0] - s.c[0]) < 0.003 && Math.abs(sc[1] - s.c[1]) < 0.003) continue;
+      out.push({ icon: 'pin', label: s.label, sub: s.sub, place: { label: s.label, c: s.c } });
+      nRemote++;
+    }
+    items = out; active = -1;
+    input.removeAttribute('aria-activedescendant');
+    list.innerHTML = items.map((it, i) => `<div class="ac-opt${it.loc ? ' loc' : ''}" role="option" id="${uid}-${i}" data-i="${i}" aria-selected="false">${ico(it.icon)}<span class="t"><b>${esc(it.label)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span></div>`).join('');
+    let msg = note, err = false;
+    if (!msg && long && remote) {
+      if (remote.error && !nRemote) { msg = 'Öneriler alınamadı — bağlantını kontrol et'; err = true; }
+      else if (remote.loading && !nRemote) msg = 'Aranıyor…';
+      else if (!remote.loading && !remote.error && !rem.length) msg = 'Sonuç yok — farklı yazmayı dene';
+    }
+    msgEl.textContent = msg; msgEl.classList.toggle('is-err', err);
+    countEl.textContent = long && remote && !remote.loading && nRemote ? `${nRemote} öneri` : '';
+    attr.hidden = !nRemote;
+    foot.hidden = !msg && attr.hidden;
+    box.hidden = !items.length && !msg;
+    input.setAttribute('aria-expanded', String(!box.hidden));
+    fit();
+  }
+  function setActive(i) {
+    if (!items.length) return;
+    active = (i + items.length) % items.length;
+    list.querySelectorAll('.ac-opt').forEach((el, k) => el.setAttribute('aria-selected', String(k === active)));
+    const el = list.children[active];
+    input.setAttribute('aria-activedescendant', el.id);
+    el.scrollIntoView({ block: 'nearest' });
+  }
+  function fetchRemote() {
+    const q = input.value.trim();
+    ctrl?.abort();
+    ctrl = new AbortController();
+    const c = ctrl;
+    api.suggest(q, near(), c.signal)
+      .then((res) => { if (c === ctrl) { remote = { q, items: res, loading: false }; render(); } })
+      .catch((e) => { if (c === ctrl && e?.name !== 'AbortError') { remote = { q, items: [], loading: false, error: true }; render(); } });
+  }
+  async function pick(it) {
+    if (!it) return;
+    if (it.loc) {
+      note = 'Konum alınıyor…'; render();
+      const pos = await locate();
+      if (!pos) { note = 'Konum alınamadı — konum iznini kontrol et'; render(); return; }
+      const hadPos = !!userPos;
+      userPos = pos; showMe();
+      if (!hadPos) loadConditions();
+      note = '';
+      close();
+      onPick?.({ label: 'Bulunduğum yer', c: pos, loc: true });
+      return;
+    }
+    setInputPlace(input, it.place);
+    close();
+    onPick?.(it.place);
+  }
+  function close() { setOpen(false); }
+
+  input.addEventListener('focus', () => { setOpen(true); render(); });
+  input.addEventListener('blur', () => setTimeout(() => { if (!pressing && document.activeElement !== input) close(); }, 200));
+  input.addEventListener('input', () => {
+    if (!open) setOpen(true);
+    note = '';
+    clearTimeout(timer);
+    if (fold(input.value).length >= 3) {
+      remote = remote ? { ...remote, loading: true, error: false } : { q: '', items: [], loading: true };
+      timer = setTimeout(fetchRemote, 350);
+    } else { ctrl?.abort(); remote = null; }
+    render();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) { setOpen(true); render(); }
+      setActive(active < 0 && e.key === 'ArrowUp' ? -1 : active + (e.key === 'ArrowDown' ? 1 : -1));
+    } else if (e.key === 'Enter' && open && active >= 0) {
+      e.preventDefault(); pick(items[active]);
+    } else if (e.key === 'Escape' && open && !box.hidden) {
+      e.preventDefault(); e.stopPropagation(); close();
+    }
+  });
+  // Dokunma/tıklama sırasında alanın odağı kaybolsa da liste kapanmasın; seçim click ile yapılır
+  list.addEventListener('pointerdown', () => { pressing = true; });
+  list.addEventListener('mousedown', (e) => e.preventDefault());
+  const release = () => setTimeout(() => { pressing = false; if (open && document.activeElement !== input) close(); }, 300);
+  list.addEventListener('pointerup', release);
+  list.addEventListener('pointercancel', release);
+  list.addEventListener('click', (e) => { const el = e.target.closest('.ac-opt'); if (el) pick(items[+el.dataset.i]); });
+  window.visualViewport?.addEventListener('resize', fit);
+  window.visualViewport?.addEventListener('scroll', fit);
+  const api_ = { close, input };
+  autocompletes.push(api_);
+  return api_;
+}
+
 /* ---------- arama formu ---------- */
 function setPlaceChips() {
   for (const [k, id, name] of [['home', '#chipHome', 'Ev'], ['work', '#chipWork', 'İş']]) {
     const b = $(id);
     b.classList.toggle('add', !places[k]);
     b.querySelector('span').textContent = places[k] ? name : `+ ${name}`;
-    b.setAttribute('aria-label', places[k] ? `${name}: ${places[k]}` : `${name} adresini kaydet`);
-    b.title = places[k] || `${name} adresini kaydet`;
+    b.setAttribute('aria-label', places[k] ? `${name}: ${placeLabel(places[k])}` : `${name} adresini kaydet`);
+    b.title = placeLabel(places[k]) || `${name} adresini kaydet`;
   }
 }
 function renderRecent() {
@@ -2939,24 +3236,36 @@ function renderRecent() {
   const el = $('#recent');
   el.hidden = !list.length;
   el.innerHTML = `<h3>SON ARAMALAR</h3>` + list.map((r, i) => `<button type="button" data-i="${i}">${ico('history')}<span>${esc(r.to)}</span></button>`).join('');
-  el.querySelectorAll('button').forEach((b) => (b.onclick = () => { $('#to').value = list[+b.dataset.i].to; syncClear(); run(); }));
+  el.querySelectorAll('button').forEach((b) => (b.onclick = () => { const r = list[+b.dataset.i]; setInputPlace($('#to'), { label: r.to, c: r.c }); syncClear(); run(); }));
 }
-function pushRecent(to) {
-  recent = [{ to, at: Date.now() }, ...recent.filter((r) => r.to.toLocaleLowerCase('tr') !== to.toLocaleLowerCase('tr'))].slice(0, 6);
+// Son aramalar: { to, c?, at } — c (koordinat) yeni; eski kayıtlarda yalnız metin vardır
+function pushRecent(p) {
+  const entry = { to: p.label, at: Date.now() };
+  if (placeC(p)) entry.c = placeC(p);
+  recent = [entry, ...recent.filter((r) => r?.to && fold(r.to) !== fold(p.label))].slice(0, 6);
   store.set('recent', recent);
 }
 const syncClear = () => { $('#toClear').hidden = !$('#to').value; };
 $('#to').addEventListener('input', syncClear);
 $('#toClear').onclick = () => { $('#to').value = ''; syncClear(); $('#to').focus(); };
-$('#fromEdit').onclick = () => { $('#fromField').hidden = false; $('#from').value = customFrom || ''; $('#from').focus(); };
-$('#from').addEventListener('input', () => { customFrom = $('#from').value.trim() || null; updateFromLabel(); });
+$('#fromEdit').onclick = () => { $('#fromField').hidden = false; setInputPlace($('#from'), customFrom || ''); $('#from').focus(); };
+$('#from').addEventListener('input', () => { customFrom = $('#from').value.trim() ? inputPlace($('#from')) : null; updateFromLabel(); });
 $('#fromReset').onclick = () => { customFrom = null; $('#from').value = ''; $('#fromField').hidden = true; updateFromLabel(); };
 for (const [k, id] of [['home', '#chipHome'], ['work', '#chipWork']]) {
   $(id).onclick = () => {
     if (!places[k]) { openSettings(k === 'home' ? '#homeAddr' : '#workAddr'); return; }
-    $('#to').value = places[k]; syncClear(); run();
+    setInputPlace($('#to'), places[k]); syncClear(); run();
   };
 }
+attachAutocomplete($('#to'), { savedPlaces: true, near: () => placeC(customFrom) || origin(), onPick: () => { syncClear(); run(); } });
+attachAutocomplete($('#from'), {
+  savedPlaces: true, useLocation: true,
+  onPick: (p) => {
+    if (p.loc) { customFrom = null; $('#from').value = ''; $('#fromField').hidden = true; updateFromLabel(); return; }
+    customFrom = p; updateFromLabel();
+    if (!$('#to').value.trim()) $('#to').focus();
+  },
+});
 function depValue() {
   const v = $('#depSel').value;
   if (v === '0') return null;
@@ -2979,8 +3288,8 @@ $('#f').addEventListener('submit', (e) => { e.preventDefault(); run(); });
 
 /* ---------- ayarlar ---------- */
 function openSettings(focusSel) {
-  $('#homeAddr').value = places.home || '';
-  $('#workAddr').value = places.work || '';
+  setInputPlace($('#homeAddr'), places.home || '');
+  setInputPlace($('#workAddr'), places.work || '');
   $('#scenario').value = scenario;
   const p = themePref();
   $('#themeSeg').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === p)));
@@ -2991,6 +3300,10 @@ function openSettings(focusSel) {
   if (focusSel) setTimeout(() => $(focusSel).focus(), 50);
 }
 $('#setBtn').onclick = () => openSettings();
+for (const id of ['#homeAddr', '#workAddr']) {
+  const inp = $(id);
+  attachAutocomplete(inp, { useLocation: true, onPick: (p) => { if (p.loc) setInputPlace(inp, { label: 'Kayıtlı konum', c: p.c }); } });
+}
 $('#themeSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   try { localStorage.setItem('havarota.theme', b.dataset.v); } catch {}
@@ -3003,8 +3316,11 @@ $('#cautionSeg').addEventListener('click', (e) => {
   $('#cautionSeg').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
 });
 $('#settings').addEventListener('close', () => {
+  closeAutocompletes();
   if ($('#settings').returnValue !== 'save') return;
-  places = { home: $('#homeAddr').value.trim(), work: $('#workAddr').value.trim() };
+  // { label, c } biçiminde saklanır; koordinat yoksa c: null (eski düz metin kayıtlar da okunur)
+  const saved = (id) => { const p = inputPlace($(id)); return p.label ? p : ''; };
+  places = { home: saved('#homeAddr'), work: saved('#workAddr') };
   store.set('places', places);
   setPlaceChips();
   setScenario($('#scenario').value);
@@ -3022,6 +3338,7 @@ let scenarioNames = {};
 
 /* ---------- görünümler ---------- */
 function show(view) {
+  closeAutocompletes();
   for (const v of ['home', 'loading', 'result']) $('#' + v).hidden = v !== view;
   const wasHome = document.body.classList.contains('v-home');
   document.body.classList.toggle('v-home', view === 'home');
@@ -3059,16 +3376,18 @@ function onProgress(msg) {
 /* ---------- planlama ---------- */
 let state = null, selected = 0, lastQuery = null;
 async function run() {
-  const to = $('#to').value.trim();
+  const toP = inputPlace($('#to'));
+  const to = toP.label;
   if (!to) { $('#to').focus(); return; }
-  const q = { from: fromQuery(), to, dep: depValue(), scenario, near: userPos || KIZILAY, level: caution };
+  // Öneriden seçildiyse "Ad (enlem, boylam)" gider: geocode() bunu doğrudan okur, ikinci arama yapılmaz
+  const q = { from: fromQuery(), to: placeQuery(toP), dep: depValue(), scenario, near: userPos || KIZILAY, level: caution };
   lastQuery = q;
-  const url = new URLSearchParams({ to });
-  if (customFrom) url.set('from', customFrom);
+  const url = new URLSearchParams({ to: placeQuery(toP) });
+  if (customFrom) url.set('from', placeQuery(customFrom));
   if (scenario !== 'live') url.set('scenario', scenario);
   if (q.dep) url.set('dep', q.dep);
   history.replaceState(null, '', '?' + url);
-  pushRecent(to);
+  pushRecent(toP);
   $('#go').disabled = true;
   // Yol ağı henüz inmediyse (ya da iniyorsa) ilerleme listesinde göster
   showGraphStep = !!ANK && graph.state !== 'ready' && (graph.state === 'loading' || ANK.inBbox(origin()));
@@ -3403,12 +3722,12 @@ function drawRoutes(fit) {
   }).catch(() => {});
   const q = new URLSearchParams(location.search);
   if (q.get('scenario')) { scenario = q.get('scenario'); $('#demoFlag').hidden = scenario === 'live'; }
-  if (q.get('from')) { customFrom = q.get('from'); updateFromLabel(); }
+  if (q.get('from')) { customFrom = parsePlace(q.get('from')); updateFromLabel(); }
   if (q.get('dep')) { $('#depSel').value = 'custom'; $('#dep').hidden = false; $('#dep').value = q.get('dep'); updateDepLabel(); }
   const pos = await locate();
   if (pos) userPos = pos;
   updateFromLabel(); showMe(); fitHome();
-  if (q.get('to')) { $('#to').value = q.get('to'); syncClear(); run(); }
+  if (q.get('to')) { setInputPlace($('#to'), parsePlace(q.get('to'))); syncClear(); run(); }
   loadConditions();
   // Ankara'daysa yol ağını arka planda indir (ilk planı beklemesin); Cache API sayesinde sonraki açılışlarda inmez
   if (ANK && ANK.inBbox(origin())) setTimeout(loadGraph, 300);
