@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- OTOMATİK ÜRETİLDİ: node tools/build-web.mjs — düzenlemeyi lib/ ve public/index.html üzerinde yapın. 2026-12-10 -->
+<!-- OTOMATİK ÜRETİLDİ: node tools/build-web.mjs — düzenlemeyi lib/ ve public/index.html üzerinde yapın. 2026-12-11 -->
 <html lang="tr" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>HavaRota — Kötü havada daha güvenli rota</title>
+<title>HavaRota — Kötü havada daha az riskli rota</title>
 <meta name="description" content="Hava durumunu otomatik okuyup buzlu iniş, dik yokuş ve yokuşta kavşaklardan kaçınan rota önerisi (prototip).">
 <meta name="theme-color" content="#0b1220">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -322,7 +322,7 @@
         </label>
       </div>
       <input id="dep" class="dt" type="datetime-local" aria-label="Kalkış zamanı" hidden>
-      <button class="primary" id="go" type="submit"><svg class="i"><use href="#i-route"/></svg>Güvenli rotayı bul</button>
+      <button class="primary" id="go" type="submit"><svg class="i"><use href="#i-route"/></svg>En az riskli rotayı bul</button>
     </form>
     <div id="recent" class="recent" hidden></div>
   </section>
@@ -1089,6 +1089,23 @@ const __m_risk = (() => {
 const { resample, bearing, angleDiff, haversine } = __m_geo;
 const { elevations, forecasts } = __m_providers;
 const { cleanProfile } = __m_profile;
+// Sayıdan sonra gelen ek, sayının okunuşundaki son kelimeye uyar: %12'ye (on iki), %8'e (sekiz), 23:00'ten (yirmi üç).
+// [yönelme, ayrılma] ekleri; anahtar okunuştaki son kelime
+const NUM_SUFFIX = { sıfır: ['a', 'dan'], bir: ['e', 'den'], iki: ['ye', 'den'], üç: ['e', 'ten'], dört: ['e', 'ten'], beş: ['e', 'ten'], altı: ['ya', 'dan'], yedi: ['ye', 'den'], sekiz: ['e', 'den'], dokuz: ['a', 'dan'], on: ['a', 'dan'], yirmi: ['ye', 'den'], otuz: ['a', 'dan'], kırk: ['a', 'tan'], elli: ['ye', 'den'], altmış: ['a', 'tan'], yetmiş: ['e', 'ten'], seksen: ['e', 'den'], doksan: ['a', 'dan'], yüz: ['e', 'den'], bin: ['e', 'den'] };
+const ONES = ['sıfır', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz'];
+const TENS = ['', 'on', 'yirmi', 'otuz', 'kırk', 'elli', 'altmış', 'yetmiş', 'seksen', 'doksan'];
+function lastNumWord(n) {
+  n = Math.abs(Math.round(Number(n))) || 0;
+  if (n === 0) return 'sıfır';
+  if (n % 10) return ONES[n % 10];
+  if (n % 100) return TENS[(n % 100) / 10];
+  return n % 1000 ? 'yüz' : 'bin';
+}
+/** Sayıya yönelme eki (apostrofsuz): numDative(12) -> 'ye' (%12'ye), numDative(8) -> 'e' */
+const numDative = (n) => NUM_SUFFIX[lastNumWord(n)][0];
+/** Sayıya ayrılma eki (apostrofsuz): numAblative(23) -> 'ten' (23:00'ten), numAblative(9) -> 'dan' */
+const numAblative = (n) => NUM_SUFFIX[lastNumWord(n)][1];
+
 /** Mod parametreleri */
 const MODES = {
   yol: { label: 'Şehirlerarası', chunk: 2000, step: 100, maxPts: 4000, gradeHalf: 200, steep: 6, verySteep: 9, wStep: 10_000, suspectPct: 12, maxRoadPct: 14 },
@@ -1105,7 +1122,7 @@ const SHARP_DEG = 60; // 150 m içinde >= 60° yön değişimi: keskin viraj
 const HAIRPIN_DEG = 120; // >= 120°: firkete
 const LAPSE = 0.0065; // °C / m
 const SCENARIO_REF_ELEV = 800; // senaryo sıcaklıkları bu rakım için tanımlı
-// Yol sınıfı çarpanı: bölünmüş, geniş, öncelikli kürenen/tuzlanan yol daha güvenli
+// Yol sınıfı çarpanı: bölünmüş, geniş, öncelikli kürenen/tuzlanan yolda risk daha düşük
 const ROAD_MULT = { otoyol: 0.6, devlet: 1, il: 1.4, bulvar: 0.8, cadde: 1, sokak: 1.4, 'diğer': 1.2 };
 
 // Kavşak dönüşlerini viraj sanmamak için bu manevra tiplerinin yakınını atla
@@ -1529,7 +1546,7 @@ function explain(a, fastest) {
     const top = [...a.hillJunctions].sort((x, y) => junctionScore(y) - junctionScore(x)).slice(0, 3);
     for (const h of top) out.push(`⚠ ${h.name || 'İsimsiz yol'} ${fmtKm(h.d)}. km: %${Math.abs(h.grade).toFixed(0)} ${h.grade > 0 ? 'yokuşta' : 'inişte'} ${h.signal ? 'trafik ışığı' : h.stop ? 'dur levhası' : 'kavşak'}${h.turn ? ' (dönüş)' : ''}`);
     const ramp = [...a.ramps].sort((x, y) => y.max * y.len - x.max * x.len)[0];
-    if (ramp) out.push(`⚠ ${ramp.name || 'İsimsiz yol'} ${fmtKm(ramp.d0)}. km: ${ramp.len} m boyunca %${ramp.max.toFixed(0)}'e varan ${ramp.dir === 'iniş' ? 'dik iniş (buzda fren mesafesi)' : 'dik yokuş (kalkış/tutunma)'}`);
+    if (ramp) out.push(`⚠ ${ramp.name || 'İsimsiz yol'} ${fmtKm(ramp.d0)}. km: ${ramp.len} m boyunca %${ramp.max.toFixed(0)}'${numDative(ramp.max.toFixed(0))} varan ${ramp.dir === 'iniş' ? 'dik iniş (buzda fren mesafesi)' : 'dik yokuş (kalkış/tutunma)'}`);
     if (a.missingWx > 0.5) out.push('Kalkış zamanı tahmin penceresi dışında: hava riski hesaplanamadı');
     return out;
   }
@@ -1631,10 +1648,10 @@ async function roadConditions(point, { now = Date.now(), scenario = 'live' } = {
   if (nextSnow && !(w.snowfall > 0.05)) facts.push(`${String(local(nextSnow.t)).padStart(2, '0')}:00 civarı kar bekleniyor`);
   else if (w.temperature_2m > 0) {
     const freeze = hours.slice(1).find((x) => x.temp <= 0);
-    if (freeze) facts.push(`${String(local(freeze.t)).padStart(2, '0')}:00'dan sonra don`);
+    if (freeze) facts.push(`${String(local(freeze.t)).padStart(2, '0')}:00'${numAblative(local(freeze.t))} sonra donma riski`);
     else {
       const cold = hours.slice(1).find((x) => x.temp <= 1);
-      if (cold && w.temperature_2m > 1) facts.push(`${String(local(cold.t)).padStart(2, '0')}:00'dan sonra 0 °C'ye yaklaşıyor`);
+      if (cold && w.temperature_2m > 1) facts.push(`${String(local(cold.t)).padStart(2, '0')}:00'${numAblative(local(cold.t))} sonra 0 °C'ye yaklaşıyor`);
     }
   }
   if (w.dew_point_2m != null && w.temperature_2m <= 0 && w.temperature_2m - w.dew_point_2m <= 1.5) facts.push('Nem yüksek: kırağı oluşabilir');
@@ -1645,7 +1662,7 @@ async function roadConditions(point, { now = Date.now(), scenario = 'live' } = {
   };
 }
 
-return { MODES, CITY_MAX_KM, STEEP_PCT, ROAD_MULT, SCENARIOS, hazards, analyzeRoute, explain, hazardLevel, roadConditions };
+return { numDative, numAblative, MODES, CITY_MAX_KM, STEEP_PCT, ROAD_MULT, SCENARIOS, hazards, analyzeRoute, explain, hazardLevel, roadConditions };
 })();
 
 // ---- lib/router-web.js ----
@@ -2644,7 +2661,7 @@ const __m_plan = (() => {
 const { geocode, osrmRoute, pmap, HttpError } = __m_providers;
 const { haversine, bearing, offset, simplify, cumulative, overlapRatio, doubledLength } = __m_geo;
 const { analyzeRoute, explain, SCENARIOS, MODES, CITY_MAX_KM } = __m_risk;
-// 1 risk puanı kaç dakikaya bedel? Düşük = güvenliğe daha çok ağırlık
+// 1 risk puanı kaç dakikaya bedel? Düşük = riski azaltmaya daha çok ağırlık
 const MINUTES_PER_RISK = 1.5;
 const DEP_OFFSETS_H = [0, 1, 2, 3, 6];
 const ANKARA = [32.8597, 39.9334]; // [lon, lat] — adres aramada varsayılan yakınlık
@@ -3507,9 +3524,9 @@ function verdict(d) {
     sub = `En hızlı yola göre risk %${pct} daha düşük.`;
   } else if (lv === 'normal' && lvAll === 'normal') {
     title = `${when} yollar kuru${recN ? `. En iyi yol: ${recN}` : ''}.`;
-    sub = 'Normal sürüş; en hızlı rota aynı zamanda en güvenlisi.';
+    sub = 'Normal sürüş; en hızlı rota aynı zamanda en az riskli olanı.';
   } else {
-    title = `${when} en güvenli yol${recN ? `: ${recN}` : ' en hızlı rota'}.`;
+    title = `${when} en az riskli yol${recN ? `: ${recN}` : ' en hızlı rota'}.`;
     const rp = (rec.ramps || [])[0];
     if (city && rp && rp.max >= 8) sub = (rp.name && rp.name !== recN ? `${locative(rp.name)} ` : '') + rampSentence(rp);
     else sub = wxSentence(rec) || (d.routes.length > 1 ? 'Diğer seçeneklerden daha az riskli; yine de dikkatli sür.' : 'Dikkatli sür, takip mesafesini artır.');
@@ -3570,7 +3587,7 @@ function bestDeparture(d) {
   if (!now0 || !better) return null;
   const pct = Math.round((1 - better.totalRisk / Math.max(0.1, now0.totalRisk)) * 100);
   const how = pct >= 45 && pct <= 58 ? 'risk yarıya iner' : pct > 58 ? `risk %${pct} azalır` : `risk %${pct} azalır`;
-  return { title: `${better.offsetH} saat sonra (${fmtHM(better.departure)}) çıkarsan ${how}.`, sub: 'Acelen yoksa beklemek daha güvenli.' };
+  return { title: `${better.offsetH} saat sonra (${fmtHM(better.departure)}) çıkarsan ${how}.`, sub: 'Acelen yoksa beklemek riski azaltır.' };
 }
 
 function renderResult() {
